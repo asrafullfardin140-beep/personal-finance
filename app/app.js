@@ -71,32 +71,88 @@ function catBar(c) {
 }
 
 /* ================= auth (password + authenticator, once per device) ================= */
-$('#authToggle').onclick = () => {
-  S.signup = !S.signup;
-  $('#authBtn').textContent = S.signup ? 'Create account' : 'Sign in';
-  $('#authToggle').textContent = S.signup ? 'Have an account? Sign in' : 'First time? Create account';
+const APP_URL = location.origin + location.pathname;
+const authMsg = (m, ok) => { const el = $('#authMsg'); el.innerHTML = m; el.style.color = ok ? 'var(--pri)' : ''; };
+function friendly(err) {
+  const m = (err && err.message) || String(err);
+  if (/Database error saving new user|Sign-ups are closed/i.test(m)) return 'Sign-ups are closed. Only the owner email can use this app.';
+  if (/Invalid login credentials/i.test(m)) return 'Wrong email or password. Use "Forgot password?" if you need to reset it.';
+  if (/Email not confirmed/i.test(m)) return 'Your email is not confirmed yet. <button type="button" class="link" id="resendBtn">Resend confirmation email</button>';
+  if (/already registered/i.test(m)) return 'This email already has an account — sign in instead.';
+  if (/rate limit|too many/i.test(m)) return 'Too many emails sent. Wait about an hour and try again.';
+  return esc(m);
+}
+function setMode(signup) {
+  S.signup = signup;
+  $('#authBtn').textContent = signup ? 'Create account' : 'Sign in';
+  $('#authToggle').textContent = signup ? 'Have an account? Sign in' : 'First time? Create account';
+  $('#password').autocomplete = signup ? 'new-password' : 'current-password';
+}
+$('#authToggle').onclick = () => setMode(!S.signup);
+$('#forgotBtn').onclick = async () => {
+  const email = $('#email').value.trim();
+  if (!email) { authMsg('Type your email above first, then tap "Forgot password?" again.'); $('#email').focus(); return; }
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL });
+  authMsg(error ? friendly(error) : 'Password reset email sent. Open the link in it <b>on this device</b>.', !error);
 };
 $('#authForm').onsubmit = async e => {
   e.preventDefault();
-  const email = $('#email').value.trim(), password = $('#password').value;
-  $('#authMsg').textContent = '';
-  const r = S.signup ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
-  if (r.error) { $('#authMsg').textContent = r.error.message; return; }
-  if (S.signup && !r.data.session) { $('#authMsg').textContent = 'Check your email to confirm, then sign in.'; return; }
-  boot();
+  const email = $('#email').value.trim(), password = $('#password').value, btn = $('#authBtn'), label = btn.textContent;
+  authMsg(''); btn.disabled = true; btn.textContent = 'Please wait…';
+  try {
+    const r = S.signup
+      ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: APP_URL } })
+      : await sb.auth.signInWithPassword({ email, password });
+    if (r.error) {
+      authMsg(friendly(r.error));
+      const rb = $('#resendBtn');
+      if (rb) rb.onclick = async () => { const x = await sb.auth.resend({ type: 'signup', email, options: { emailRedirectTo: APP_URL } }); authMsg(x.error ? friendly(x.error) : 'Confirmation email sent again.', !x.error); };
+      return;
+    }
+    if (S.signup && !r.data.session) { authMsg('Account created. Check your email and tap the confirm link, then come back here and sign in.', true); setMode(false); return; }
+    await boot();
+  } finally { btn.disabled = false; btn.textContent = label; }
 };
+/* landing here from an email link: show what happened instead of a blank/broken page */
+(function readAuthHash() {
+  const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search);
+  const err = h.get('error_description') || q.get('error_description'), code = h.get('error_code') || q.get('error_code');
+  if (err) {
+    S.hashMsg = code === 'otp_expired' || /invalid or has expired/i.test(err)
+      ? 'That email link was already used or has expired. Your email is most likely confirmed already — just sign in with your password below.'
+      : esc(err.replace(/\+/g, ' '));
+  } else if (h.get('type') === 'signup' || h.get('type') === 'email') S.hashOk = 'Email confirmed ✓';
+  if (h.get('type') === 'recovery') S.recovery = true;
+  S.cleanUrl = !!(err || h.get('type'));
+})();
+async function newPasswordStep() {
+  return new Promise(resolve => {
+    showAuth(`<h1>Set a new password</h1><input id="np1" type="password" minlength="8" placeholder="New password (min 8)" autocomplete="new-password">
+      <input id="np2" type="password" minlength="8" placeholder="Repeat new password" autocomplete="new-password"><button class="primary" id="npBtn">Save password</button><p id="npMsg" class="msg"></p>`);
+    $('#npBtn').onclick = async () => {
+      const a = $('#np1').value, b = $('#np2').value;
+      if (a.length < 8) return $('#npMsg').textContent = 'Use at least 8 characters.';
+      if (a !== b) return $('#npMsg').textContent = 'The two passwords are different.';
+      const { error } = await sb.auth.updateUser({ password: a });
+      if (error) return $('#npMsg').textContent = error.message;
+      S.recovery = false; toast('Password updated'); resolve(true);
+    };
+  });
+}
 function showAuth(html) { $('#auth').classList.remove('hidden'); $('#app').classList.add('hidden'); $('#authForm').classList.toggle('hidden', !!html); $('#mfa').innerHTML = html || ''; }
 async function mfaStep() {
-  const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  const { data: aal, error: aalErr } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (aalErr) throw aalErr;
   if (aal.currentLevel === 'aal2') return true;
-  const { data: f } = await sb.auth.mfa.listFactors();
+  const { data: f, error: fErr } = await sb.auth.mfa.listFactors();
+  if (fErr) throw fErr;
   const factor = (f?.totp || []).find(x => x.status === 'verified');
   let factorId, setup = '';
   if (factor) { factorId = factor.id; }
   else {
     for (const u of (f?.all || []).filter(x => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: u.id });
     const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Finance ' + Date.now() });
-    if (error) { $('#authMsg').textContent = error.message; return false; }
+    if (error) { showAuth(''); authMsg('Could not start 2-step setup: ' + esc(error.message)); return false; }
     factorId = data.id;
     setup = `<p>Scan this QR with Google Authenticator (or any authenticator app), then enter the 6-digit code.</p><img src="${data.totp.qr_code}" alt="QR" style="width:200px;align-self:center"><small style="word-break:break-all">Or enter key: <b>${esc(data.totp.secret)}</b></small>`;
   }
@@ -106,24 +162,39 @@ async function mfaStep() {
       <button class="primary" id="mfaBtn">Verify</button><button type="button" class="link" id="mfaOut">Sign out</button><p id="mfaMsg" class="msg"></p>`);
     $('#mfaOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
     $('#mfaBtn').onclick = async () => {
-      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: $('#mfaCode').value.trim() });
-      if (error) { $('#mfaMsg').textContent = error.message; return; }
+      const code = $('#mfaCode').value.replace(/\D/g, '');
+      if (code.length !== 6) { $('#mfaMsg').textContent = 'Enter the 6-digit code.'; return; }
+      $('#mfaBtn').disabled = true;
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+      $('#mfaBtn').disabled = false;
+      if (error) { $('#mfaMsg').textContent = /invalid|expired/i.test(error.message) ? 'Wrong or expired code. Check your phone\'s time is automatic, then try the newest code.' : error.message; return; }
       showAuth(''); $('#auth').classList.add('hidden'); resolve(true);
     };
   });
 }
 async function boot() {
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) { showAuth(''); return; }
-  if (!(await mfaStep())) return;
-  const { data: ok, error } = await sb.rpc('claim_ownership');
-  if (error || !ok) {
-    showAuth(''); $('#authMsg').textContent = 'This account is not the owner of this app.';
-    await sb.auth.signOut(); return;
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    if (S.cleanUrl) { history.replaceState(null, '', APP_URL); S.cleanUrl = false; }
+    if (!session) {
+      showAuth('');
+      if (S.hashMsg) authMsg(S.hashMsg); else if (S.hashOk) authMsg(S.hashOk + ' — now sign in with your password.', true);
+      return;
+    }
+    if (!(await mfaStep())) return;
+    if (S.recovery) await newPasswordStep();
+    const { data: ok, error } = await sb.rpc('claim_ownership');
+    if (error || !ok) {
+      showAuth(''); authMsg(error ? 'Could not open your data: ' + esc(error.message) : 'This account is not the owner of this app.');
+      await sb.auth.signOut(); return;
+    }
+    $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
+    await loadAll();
+    render();
+  } catch (e) {
+    console.error(e);
+    showAuth(''); authMsg('Something went wrong while signing in: ' + esc(e.message || e) + '. Refresh the page and try again.');
   }
-  $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
-  await loadAll();
-  render();
 }
 
 async function loadAll() {
