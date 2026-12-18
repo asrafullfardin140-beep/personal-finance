@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Personal Finance</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="auth" class="hidden">
+  <form id="authForm" class="card auth-card">
+    <h1>Personal Finance</h1>
+    <input id="email" type="email" placeholder="Email" required autocomplete="email">
+    <input id="password" type="password" placeholder="Password (min 8)" required minlength="8" autocomplete="current-password">
+    <button class="primary" id="authBtn">Sign in</button>
+    <button type="button" class="link" id="authToggle">First time? Create account</button>
+    <p id="authMsg" class="msg"></p>
+  </form>
+</div>
+<div id="app" class="hidden">
+  <nav id="nav">
+    <div class="brand">৳ Finance</div>
+    <button data-view="add" class="active"><span>＋</span>Add</button>
+    <button data-view="list"><span>☰</span>Transactions</button>
+    <button data-view="dash"><span>▥</span>Dashboard</button>
+    <button data-view="settings"><span>⚙</span>Settings</button>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="sheet" class="hidden"><div class="sheet-box"><div id="sheetBody"></div></div></div>
+<div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="app.js"></script>
+</body>
+</html>
