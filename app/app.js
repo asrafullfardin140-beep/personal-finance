@@ -32,9 +32,39 @@ $('#authForm').onsubmit = async e => {
   boot();
 };
 
+/* two-step: password + authenticator-app code, asked once per device (session is remembered) */
+function showAuth(html) { $('#auth').classList.remove('hidden'); $('#app').classList.add('hidden'); $('#authForm').classList.toggle('hidden', !!html); $('#mfa').innerHTML = html || ''; }
+async function mfaStep() {
+  const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (aal.currentLevel === 'aal2') return true;
+  const { data: f } = await sb.auth.mfa.listFactors();
+  const factor = (f?.totp || []).find(x => x.status === 'verified');
+  let factorId, setup = '';
+  if (factor) { factorId = factor.id; }
+  else {
+    for (const u of (f?.all || []).filter(x => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: u.id });
+    const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Finance ' + Date.now() });
+    if (error) { $('#authMsg').textContent = error.message; return false; }
+    factorId = data.id;
+    setup = `<p>Scan this QR with Google Authenticator (or any authenticator app), then enter the 6-digit code.</p><img src="${data.totp.qr_code}" alt="QR" style="width:200px;align-self:center"><small style="word-break:break-all">Or enter key: <b>${esc(data.totp.secret)}</b></small>`;
+  }
+  return new Promise(resolve => {
+    showAuth(`<h1>Verify it's you</h1>${setup || '<p>Enter the 6-digit code from your authenticator app.</p>'}
+      <input id="mfaCode" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code">
+      <button class="primary" id="mfaBtn">Verify</button><button type="button" class="link" id="mfaOut">Sign out</button><p id="mfaMsg" class="msg"></p>`);
+    $('#mfaOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+    $('#mfaBtn').onclick = async () => {
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: $('#mfaCode').value.trim() });
+      if (error) { $('#mfaMsg').textContent = error.message; return; }
+      showAuth(''); $('#auth').classList.add('hidden'); resolve(true);
+    };
+  });
+}
+
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) { $('#auth').classList.remove('hidden'); $('#app').classList.add('hidden'); return; }
+  if (!session) { showAuth(''); return; }
+  if (!(await mfaStep())) return;
   const { data: ok, error } = await sb.rpc('claim_ownership');
   if (error || !ok) {
     $('#auth').classList.remove('hidden'); $('#app').classList.add('hidden');

@@ -68,3 +68,4 @@ h3{margin:0 0 10px;font-size:15px}
   .bar .n{width:90px}
 }
 @media(min-width:761px){#sheet{align-items:center}.sheet-box{border-radius:18px}}
+#mfa:empty{display:none}#mfa{margin-top:12vh}#mfa input{text-align:center;font-size:22px;letter-spacing:6px}
