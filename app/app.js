@@ -80,7 +80,7 @@ function friendly(err) {
   if (/rate limit|too many|security purposes|after \d+ seconds/i.test(m)) return 'Please wait a little before asking for another code (email is limited to a few per hour). You can also use "Sign in with password".';
   if (/Token has expired|invalid|otp_expired/i.test(m)) return 'Wrong or expired code. Check the newest email, or tap "Send a new code".';
   if (/Invalid login credentials/i.test(m)) return 'Wrong email or password.';
-  if (/Email not confirmed/i.test(m)) return 'Email not confirmed. Use "Send me a code" instead — it confirms it automatically.';
+  if (/Email not confirmed/i.test(m)) return 'Email not confirmed. Use "Email me a sign-in link" instead — it confirms it automatically.';
   return esc(m);
 }
 function showAuth() { $('#auth').classList.remove('hidden'); $('#app').classList.add('hidden'); drawAuth(); }
@@ -88,14 +88,18 @@ function say(msg, ok) { A.msg = msg; A.ok = !!ok; const el = $('#authMsg'); if (
 function drawAuth() {
   const box = $('#authBox');
   const msg = `<p id="authMsg" class="msg" style="${A.ok ? 'color:var(--pri)' : ''}">${A.msg}</p>`;
-  if (A.step === 'email') box.innerHTML = `<h1>Personal Finance</h1><p class="mut" style="margin:0">Enter your email. We'll send you a 6-digit login code.</p>
+  if (A.step === 'email') box.innerHTML = `<h1>Personal Finance</h1><p class="mut" style="margin:0">Enter your email. We'll email you a sign-in link — tap it and you're in.</p>
     <input id="aEmail" type="email" placeholder="Your email" required autocomplete="email" value="${esc(A.email)}">
-    <button class="primary" id="aGo">Send me a code</button>${msg}
+    <button class="primary" id="aGo">Email me a sign-in link</button>${msg}
     <button type="button" class="link" id="aPw">Sign in with password instead</button>`;
-  else if (A.step === 'code') box.innerHTML = `<h1>Check your email</h1><p class="mut" style="margin:0">We sent a login code to <b>${esc(A.email)}</b>. Enter it here (check Spam too).</p>
-    <input id="aCode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="Code" style="text-align:center;font-size:24px;letter-spacing:6px">
-    <button class="primary" id="aGo">Log in</button>${msg}
-    <div class="row" style="justify-content:space-between"><button type="button" class="link" id="aResend">Send a new code</button><button type="button" class="link" id="aBack">Change email</button></div>`;
+  else if (A.step === 'code') box.innerHTML = `<h1>Check your email</h1>
+    <p style="margin:0">We sent an email to <b>${esc(A.email)}</b>.</p>
+    <p style="margin:0">Open it <b>on this phone / computer</b> and tap <b>Sign in</b>. You'll be logged in automatically. (Check Spam if you don't see it.)</p>
+    ${msg}
+    <details><summary class="mut">Email has a code instead?</summary>
+    <input id="aCode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="Code" style="text-align:center;font-size:22px;letter-spacing:6px;margin-top:8px">
+    <button class="primary" id="aGo" style="width:100%">Log in with code</button></details>
+    <div class="row" style="justify-content:space-between"><button type="button" class="link" id="aResend">Send again</button><button type="button" class="link" id="aBack">Change email</button></div>`;
   else if (A.step === 'password') box.innerHTML = `<h1>Sign in with password</h1>
     <input id="aEmail" type="email" placeholder="Your email" required autocomplete="email" value="${esc(A.email)}">
     <input id="aPass" type="password" placeholder="Password" required autocomplete="current-password">
@@ -106,7 +110,7 @@ function drawAuth() {
     <input id="np2" type="password" minlength="8" placeholder="Repeat new password" autocomplete="new-password">
     <button class="primary" id="aGo">Save password</button>${msg}`;
   wireAuth();
-  const first = box.querySelector('#aCode, #aEmail:not([value=""]) ~ #aPass, #aEmail, #np1'); if (first && innerWidth > 760) first.focus();
+  const first = box.querySelector('#aEmail:not([value=""]) ~ #aPass, #aEmail, #np1'); if (first && innerWidth > 760) first.focus();
 }
 async function sendCode() {
   const email = ($('#aEmail')?.value || A.email).trim().toLowerCase();
@@ -117,7 +121,7 @@ async function sendCode() {
   const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: APP_URL } });
   if (error) return say(friendly(error));
   A.email = email; localStorage.setItem(EMAIL_KEY, email); A.cooldownUntil = Date.now() + 60000;
-  A.step = 'code'; A.msg = 'Code sent ✓'; A.ok = true; drawAuth();
+  A.step = 'code'; A.msg = 'Email sent ✓'; A.ok = true; drawAuth();
 }
 function wireAuth() {
   const box = $('#authBox');
@@ -162,6 +166,7 @@ function wireAuth() {
 })();
 
 async function boot() {
+  if (S.booting) return; S.booting = true;
   try {
     const { data: { session } } = await sb.auth.getSession();
     if (S.cleanUrl) { history.replaceState(null, '', APP_URL); S.cleanUrl = false; }
@@ -179,7 +184,7 @@ async function boot() {
   } catch (e) {
     console.error(e);
     A.step = 'email'; A.msg = 'Something went wrong: ' + esc(e.message || e) + '. Refresh and try again.'; A.ok = false; showAuth();
-  }
+  } finally { S.booting = false; }
 }
 
 async function loadAll() {
@@ -677,6 +682,8 @@ async function importCsv(file) {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 sb.auth.onAuthStateChange(ev => {
   if (ev === 'SIGNED_OUT') { A.step = 'email'; showAuth(); }
+  /* signed in from the email link in another tab: open the app here too */
+  if (ev === 'SIGNED_IN' && $('#app').classList.contains('hidden') && A.step === 'code') setTimeout(boot, 0);
   if (ev === 'PASSWORD_RECOVERY') { S.recovery = true; A.step = 'newpass'; showAuth(); }
 });
 boot();
