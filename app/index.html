@@ -6,7 +6,11 @@
 <meta name="theme-color" content="#0f172a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Finance">
 <title>Personal Finance</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -23,11 +27,12 @@
     <button data-view="reports"><span>📊</span>Reports</button>
     <button data-view="settings"><span>⚙</span>Settings</button>
   </nav>
+  <div id="offline" class="hidden">Offline — showing your last saved data. New entries need internet.</div>
   <main id="main"></main>
 </div>
 <div id="sheet" class="hidden"><div class="sheet-box"><div id="sheetBody"></div></div></div>
 <div id="toast"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

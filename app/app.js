@@ -173,19 +173,40 @@ async function boot() {
     if (!session) { showAuth(); return; }
     if (S.recovery) { A.step = 'newpass'; showAuth(); return; }
     const { data: ok, error } = await sb.rpc('claim_ownership');
+    if (error && isNetErr(error) && loadCache()) { openApp(true); return; }
     if (error || !ok) {
       A.step = 'email'; A.msg = error ? 'Could not open your data: ' + esc(error.message) : 'This account is not the owner of this app.'; A.ok = false;
       await sb.auth.signOut(); showAuth(); return;
     }
     if (session.user?.email) localStorage.setItem(EMAIL_KEY, session.user.email);
-    $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
-    await loadAll();
-    render();
+    try { await loadAll(); saveCache(); openApp(false); }
+    catch (e) { if (loadCache()) openApp(true); else throw e; }
   } catch (e) {
     console.error(e);
+    if (isNetErr(e) && loadCache()) { openApp(true); return; }
     A.step = 'email'; A.msg = 'Something went wrong: ' + esc(e.message || e) + '. Refresh and try again.'; A.ok = false; showAuth();
   } finally { S.booting = false; }
 }
+
+/* ---------- offline copy of your data (this device only) ---------- */
+const CACHE_KEY = 'pf_cache_v1';
+const isNetErr = e => !navigator.onLine || /fetch|network|load failed/i.test((e && (e.message || e)) + '');
+function saveCache() {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), types: S.types, opts: S.opts, targets: S.targets, bills: S.bills, settings: S.settings, txs: S.txs })); } catch (e) { /* storage full: skip */ }
+}
+function loadCache() {
+  try { const c = JSON.parse(localStorage.getItem(CACHE_KEY)); if (!c) return false; Object.assign(S, { types: c.types, opts: c.opts, targets: c.targets, bills: c.bills, settings: c.settings, txs: c.txs }); return true; } catch (e) { return false; }
+}
+function openApp(offline) {
+  S.offline = offline;
+  $('#offline').classList.toggle('hidden', !offline);
+  $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
+  const v = new URLSearchParams(location.search).get('view');
+  if (v && ['add', 'list', 'dash', 'reports', 'settings'].includes(v)) { S.view = v; history.replaceState(null, '', APP_URL); }
+  render();
+}
+addEventListener('online', () => { if (S.offline && !$('#app').classList.contains('hidden')) boot(); });
+addEventListener('offline', () => { if (!$('#app').classList.contains('hidden')) { S.offline = true; $('#offline').classList.remove('hidden'); } });
 
 async function loadAll() {
   const [t, o, bt, fb, st] = await Promise.all([
@@ -195,6 +216,8 @@ async function loadAll() {
     sb.from('fixed_bills').select('*').order('sort').order('id'),
     sb.from('app_settings').select('*')
   ]);
+  const bad = [t, o, bt, fb, st].find(r => r.error);
+  if (bad && isNetErr(bad.error)) throw bad.error;
   S.types = t.data || []; S.opts = o.data || []; S.targets = bt.data || []; S.bills = fb.data || [];
   S.settings = Object.fromEntries((st.data || []).map(r => [r.key, r.value]));
   await loadTx();
@@ -203,10 +226,30 @@ async function loadTx() {
   let all = [], from = 0;
   for (;;) {
     const { data, error } = await sb.from('transactions_v').select('*').order('tx_date', { ascending: false }).order('created_at', { ascending: false }).range(from, from + 999);
-    if (error) { toast(error.message); break; }
+    if (error) { if (isNetErr(error)) throw error; toast(error.message); break; }
     all = all.concat(data); if (data.length < 1000) break; from += 1000;
   }
-  S.txs = all;
+  S.txs = all; saveCache();
+}
+
+/* ================= install as an app ================= */
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!$('#app').classList.contains('hidden') && ['add', 'settings'].includes(S.view)) render(); });
+addEventListener('appinstalled', () => { installEvt = null; localStorage.setItem('pf_installed', '1'); toast('Installed ✓ — open it from your home screen'); render(); });
+function installCard(always) {
+  if (isStandalone()) return always ? '<div class="card" id="installBar"><h3 style="margin:0">App</h3><p class="mut" style="margin:0">Installed ✓ You are using the app version.</p></div>' : '';
+  if (!always && localStorage.getItem('pf_install_hide')) return '';
+  const how = installEvt ? '<button class="primary" id="installBtn">Install app</button>'
+    : isIOS ? '<span class="mut" style="font-size:13px">In Safari tap <b>Share ⬆︎</b> → <b>Add to Home Screen</b></span>'
+    : '<span class="mut" style="font-size:13px">In Chrome tap <b>⋮</b> → <b>Install app</b> (or Add to Home screen)</span>';
+  return `<div class="card" id="installBar"><div><b>Use it as an app</b><div class="mut" style="font-size:13px">Opens full-screen from your home screen, works offline.</div></div>
+    <div class="row" style="margin:0;align-items:center">${how}${always ? '' : '<button class="link" id="installHide" title="Hide">✕</button>'}</div></div>`;
+}
+function wireInstall() {
+  const b = $('#installBtn'); if (b) b.onclick = async () => { installEvt.prompt(); const r = await installEvt.userChoice; installEvt = null; if (r.outcome !== 'accepted') render(); };
+  const h = $('#installHide'); if (h) h.onclick = () => { localStorage.setItem('pf_install_hide', '1'); $('#installBar').remove(); };
 }
 
 /* ================= navigation & sheets ================= */
@@ -214,6 +257,11 @@ document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { S.view
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === S.view));
   ({ add: viewAdd, list: viewList, dash: viewDash, reports: viewReports, settings: viewSettings })[S.view]();
+  if (S.view === 'add' || S.view === 'settings') {
+    const m = $('#main'), html = installCard(S.view === 'settings');
+    if (html && !$('#installBar')) m.insertAdjacentHTML(S.view === 'add' ? 'afterbegin' : 'beforeend', html);
+    wireInstall();
+  }
 }
 function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); }
 function closeSheet() { $('#sheet').classList.add('hidden'); }
@@ -609,7 +657,7 @@ function viewSettings() {
   };
   $('#exportBtn').onclick = exportCsv;
   $('#importFile').onchange = e => importCsv(e.target.files[0]);
-  $('#outBtn').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+  $('#outBtn').onclick = async () => { localStorage.removeItem(CACHE_KEY); await sb.auth.signOut(); location.reload(); };
 }
 function billRow(b) {
   return `<div class="billRow card" data-id="${b.id}" style="background:#f8fafc;box-shadow:none;padding:10px;margin-bottom:8px">
@@ -681,7 +729,7 @@ async function importCsv(file) {
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 sb.auth.onAuthStateChange(ev => {
-  if (ev === 'SIGNED_OUT') { A.step = 'email'; showAuth(); }
+  if (ev === 'SIGNED_OUT') { localStorage.removeItem(CACHE_KEY); A.step = 'email'; showAuth(); }
   /* signed in from the email link in another tab: open the app here too */
   if (ev === 'SIGNED_IN' && $('#app').classList.contains('hidden') && A.step === 'code') setTimeout(boot, 0);
   if (ev === 'PASSWORD_RECOVERY') { S.recovery = true; A.step = 'newpass'; showAuth(); }
