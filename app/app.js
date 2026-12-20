@@ -179,7 +179,7 @@ async function boot() {
       await sb.auth.signOut(); showAuth(); return;
     }
     if (session.user?.email) localStorage.setItem(EMAIL_KEY, session.user.email);
-    try { await loadAll(); saveCache(); openApp(false); }
+    try { await flushQueue(); await loadAll(); saveCache(); openApp(false); }
     catch (e) { if (loadCache()) openApp(true); else throw e; }
   } catch (e) {
     console.error(e);
@@ -195,18 +195,23 @@ function saveCache() {
   try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), types: S.types, opts: S.opts, targets: S.targets, bills: S.bills, settings: S.settings, txs: S.txs })); } catch (e) { /* storage full: skip */ }
 }
 function loadCache() {
-  try { const c = JSON.parse(localStorage.getItem(CACHE_KEY)); if (!c) return false; Object.assign(S, { types: c.types, opts: c.opts, targets: c.targets, bills: c.bills, settings: c.settings, txs: c.txs }); return true; } catch (e) { return false; }
+  try { const c = JSON.parse(localStorage.getItem(CACHE_KEY)); if (!c) return false; Object.assign(S, { types: c.types, opts: c.opts, targets: c.targets, bills: c.bills, settings: c.settings, txs: c.txs }); mergePending(); return true; } catch (e) { return false; }
 }
 function openApp(offline) {
   S.offline = offline;
-  $('#offline').classList.toggle('hidden', !offline);
+  updateOfflineBar();
   $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
   const v = new URLSearchParams(location.search).get('view');
   if (v && ['add', 'list', 'dash', 'reports', 'settings'].includes(v)) { S.view = v; history.replaceState(null, '', APP_URL); }
   render();
 }
-addEventListener('online', () => { if (S.offline && !$('#app').classList.contains('hidden')) boot(); });
-addEventListener('offline', () => { if (!$('#app').classList.contains('hidden')) { S.offline = true; $('#offline').classList.remove('hidden'); } });
+addEventListener('online', async () => {
+  if ($('#app').classList.contains('hidden')) return;
+  if (S.offline) return boot();
+  if (await flushQueue()) { await loadTx(); render(); }
+  updateOfflineBar();
+});
+addEventListener('offline', () => { if (!$('#app').classList.contains('hidden')) { S.offline = true; updateOfflineBar(); } });
 
 async function loadAll() {
   const [t, o, bt, fb, st] = await Promise.all([
@@ -229,7 +234,7 @@ async function loadTx() {
     if (error) { if (isNetErr(error)) throw error; toast(error.message); break; }
     all = all.concat(data); if (data.length < 1000) break; from += 1000;
   }
-  S.txs = all; saveCache();
+  S.txs = all; mergePending(); saveCache();
 }
 
 /* ================= install as an app ================= */
@@ -389,7 +394,7 @@ async function saveFirst(row) {
   const rows = [];
   if (sv > 0) rows.push({ ...base, amount: sv, budget: 'Saving', expense_name: 'Cash', description: 'Set aside from income' });
   if (iv > 0) rows.push({ ...base, amount: iv, budget: 'Investment', expense_name: null, description: 'Investment set aside from income' });
-  if (rows.length) { const { error } = await sb.from('transactions').insert(rows); if (error) return toast(error.message); toast('Saving & investment recorded'); }
+  if (rows.length && (await saveRows(rows)) === 'saved') toast('Saving & investment recorded');
 }
 
 /* ================= Add view ================= */
@@ -405,17 +410,17 @@ function monthStrip(b) {
 }
 function viewAdd() {
   const b = budget(ym(today()));
-  $('#main').innerHTML = `${monthStrip(b)}<h2>Add transaction</h2><div class="card" id="addCard">${formHtml()}<button class="primary" id="saveBtn" style="width:100%;margin-top:16px">Save</button></div>
+  $('#main').innerHTML = `${backupCard()}${monthStrip(b)}<h2>Add transaction</h2><div class="card" id="addCard">${formHtml()}<button class="primary" id="saveBtn" style="width:100%;margin-top:16px">Save</button></div>
   <h3>Recent</h3><div class="card" id="recent"></div>`;
-  const get = wireForm($('#addCard'));
+  const get = wireForm($('#addCard')); wireBackup();
   $('#saveBtn').onclick = async () => {
     let row = get(); if (!row) return;
     row = await brakes(row); if (!row) return toast('Not saved');
-    const { error } = await sb.from('transactions').insert(row);
-    if (error) return toast(error.message);
-    toast('Saved'); await loadTx();
-    if (isEarned(row.tx_type)) { await saveFirst(row); await loadTx(); }
+    const res = await saveRows([row]); if (!res) return;
+    if (res === 'saved') toast('Saved');
+    if (isEarned(row.tx_type)) await saveFirst(row);
     viewAdd();
+    if (res === 'saved' && row.tx_type === 'Expense' && row.expense_name === MIXED) { const t = S.txs.find(x => x.id === row.id); if (t) await askSplit(t); }
   };
   $('#recent').innerHTML = S.txs.slice(0, 8).map(txRow).join('') || '<div class="t2">No transactions yet</div>';
   bindRows($('#recent'));
@@ -425,7 +430,7 @@ function txRow(t) {
   const c = Number(t.cash_effect);
   const funds = isEarned(t.tx_type) ? ` · funds ${monthLabel(fundsMonth(t))}` : '';
   return `<div class="tx" data-id="${t.id}" style="cursor:pointer"><div><div class="t1">${esc(t.expense_name || t.tx_type)}${t.person ? ' · ' + esc(t.person) : ''}</div>
-  <div class="t2">${fmtDate(t.tx_date)} · ${esc(t.tx_type)}${t.budget && t.budget !== 'Not applicable' ? ' · ' + esc(t.budget) : ''}${t.area && t.area !== 'Not applicable' ? ' · ' + esc(t.area) : ''}${funds}${t.description ? ' · ' + esc(t.description) : ''}</div></div>
+  <div class="t2">${fmtDate(t.tx_date)} · ${esc(t.tx_type)}${t.budget && t.budget !== 'Not applicable' ? ' · ' + esc(t.budget) : ''}${t.area && t.area !== 'Not applicable' ? ' · ' + esc(t.area) : ''}${funds}${t.description ? ' · ' + esc(t.description) : ''}${t.pending ? ' · <b style="color:#b45309">⏳ not uploaded yet</b>' : ''}</div></div>
   <div class="amt ${c < 0 ? 'neg' : c > 0 ? 'pos' : 'zero'}">${c === 0 ? money(t.amount) : (c < 0 ? '−' : '+') + money(Math.abs(c))}</div></div>`;
 }
 function bindRows(root) { root.querySelectorAll('.tx').forEach(r => r.onclick = () => editTx(r.dataset.id)); }
@@ -434,22 +439,26 @@ function editTx(id) {
   const t = S.txs.find(x => x.id === id); if (!t) return;
   delete $('#sheet').dataset.modal;
   openSheet(`<h3>Edit transaction</h3>${formHtml(t)}
+  ${t.expense_name === MIXED && !t.pending ? `<button class="sm" id="splitBtn" style="margin-top:12px;width:100%">Break down into categories…</button>` : ''}
   <div class="row" style="margin-top:16px"><button class="danger" id="delBtn">Delete</button><span class="grow"></span><button id="cancelBtn">Cancel</button><button class="primary" id="updBtn">Save</button></div>
   ${t.review_note ? `<p class="mut" style="margin-top:12px;font-size:12px">Note: ${esc(t.review_note.slice(0, 300))}</p>` : ''}`);
   const root = $('#sheetBody'); const get = wireForm(root);
   $('#cancelBtn').onclick = closeSheet;
+  if ($('#splitBtn')) $('#splitBtn').onclick = () => openSplit(t);
   $('#updBtn').onclick = async () => {
     let row = get(); if (!row) return;
     closeSheet();
     row = await brakes(row, t); if (!row) return toast('Not saved');
+    if (t.pending) { setQueue(getQueue().map(r => r.id === id ? { ...r, ...row } : r)); S.txs = S.txs.filter(x => x.id !== id); mergePending(); saveCache(); toast('Updated (not uploaded yet)'); return render(); }
     const { error } = await sb.from('transactions').update(row).eq('id', id);
-    if (error) return toast(error.message);
+    if (error) return toast(isNetErr(error) ? 'No internet — editing needs internet. Try again when online.' : error.message);
     toast('Updated'); await loadTx(); render();
   };
   $('#delBtn').onclick = async () => {
     if (!confirm('Delete this transaction permanently?')) return;
+    if (t.pending) { setQueue(getQueue().filter(r => r.id !== id)); S.txs = S.txs.filter(x => x.id !== id); saveCache(); closeSheet(); toast('Deleted'); return render(); }
     const { error } = await sb.from('transactions').delete().eq('id', id);
-    if (error) return toast(error.message);
+    if (error) return toast(isNetErr(error) ? 'No internet — deleting needs internet.' : error.message);
     closeSheet(); toast('Deleted'); await loadTx(); render();
   };
 }
@@ -546,7 +555,8 @@ function viewReports() {
     <small class="mut">▲▼ change from previous month · green = better</small></div>
   <div class="card"><div class="row"><h3 class="grow">What's inside "Mixed expenses"</h3>
     <select id="mr" style="width:auto"><option value="3" ${S.mixRange == 3 ? 'selected' : ''}>Last 3 months</option><option value="12" ${S.mixRange == 12 ? 'selected' : ''}>Last 12 months</option><option value="0" ${S.mixRange == 0 ? 'selected' : ''}>All time</option></select></div>
-    <p class="mut">Total ${money(mixT)} in ${mixE.reduce((a, [, v]) => a + v.n, 0)} entries. Give repeating items their own expense name so you can control them.</p>
+    <p class="mut">Total ${money(mixT)} in ${mixE.reduce((a, [, v]) => a + v.n, 0)} entries. Break them into real categories so you can control them.</p>
+    <button class="primary" id="mixBreak" style="margin-bottom:12px">Break down old entries (${S.txs.filter(t => t.expense_name === MIXED).length} left)…</button>
     ${mixE.slice(0, 30).map(([k, v]) => `<div class="bar"><span class="n" title="${esc(k)}">${esc(k)}</span><span class="b"><i style="width:${v.s / (mixE[0][1].s || 1) * 100}%;background:#f59e0b"></i></span><span class="v">${money(v.s)} <small class="mut">×${v.n}</small></span></div>`).join('') || '<p class="mut">None in this period.</p>'}</div>
   <div class="card"><h3>Loans</h3>${loans.map(x => {
     const owesMe = x.lent - x.back, iOwe = x.borrowed - x.repaid;
@@ -557,6 +567,7 @@ function viewReports() {
     return `<div class="opt"><span class="nm"><b>${esc(x.name)}</b><br><small>${parts.join(' · ')}</small></span></div>`;
   }).join('') || '<p class="mut">No loans recorded. Use the loan types with a Person to track them.</p>'}</div>`;
   $('#mr').onchange = e => { S.mixRange = +e.target.value; viewReports(); };
+  $('#mixBreak').onclick = openMixedList;
 }
 
 /* ================= Settings ================= */
@@ -584,7 +595,10 @@ function viewSettings() {
   <div class="card"><h3>Transaction types</h3>${S.types.map(t => `<div class="opt ${t.active ? '' : 'off'}"><span class="nm">${esc(t.name)} <small class="mut">(${t.cash_sign > 0 ? 'cash in' : t.cash_sign < 0 ? 'cash out' : 'no cash effect'}${t.earned_income ? ', income for budget' : ''})</small></span>
     <button class="sm tgType" data-n="${esc(t.name)}">${t.active ? 'Hide' : 'Show'}</button></div>`).join('')}
     <div class="row" style="margin-top:10px"><input id="ntName" class="grow" placeholder="New type name"><select id="ntSign" style="width:auto"><option value="-1">Cash out</option><option value="1">Cash in</option><option value="0">No cash effect</option><option value="income">Income (counts for budget)</option></select><button class="primary" id="ntAdd">Add</button></div></div>
-  <div class="card"><h3>Data</h3><div class="row"><button id="exportBtn">Export CSV</button><label class="row" style="margin:0"><input id="importFile" type="file" accept=".csv" style="display:none"><span class="sm" style="border:1px solid var(--line);padding:8px 12px;border-radius:10px;cursor:pointer">Import CSV…</span></label></div>
+  <div class="card"><h3>Backup</h3>
+    <p class="mut" style="margin-top:0">${lastBackup() ? `Last backup: ${fmtDate(lastBackup().slice(0, 10))} (${daysSince(lastBackup())} days ago)` : 'No backup yet.'} Back up once a month and save the file to <b>Google Drive</b>. You'll get a reminder when it's due.</p>
+    <div class="row"><button class="primary" id="bkNow2">Back up now</button><label class="row" style="margin:0"><input id="restoreFile" type="file" accept=".json,.txt,application/json,text/plain" style="display:none"><span class="sm" style="border:1px solid var(--line);padding:8px 12px;border-radius:10px;cursor:pointer">Restore from backup…</span></label></div></div>
+  <div class="card"><h3>Spreadsheet</h3><div class="row"><button id="exportBtn">Export CSV</button><label class="row" style="margin:0"><input id="importFile" type="file" accept=".csv" style="display:none"><span class="sm" style="border:1px solid var(--line);padding:8px 12px;border-radius:10px;cursor:pointer">Import CSV…</span></label></div>
     <p class="mut" style="font-size:12px">${S.txs.length} transactions stored.</p></div>
   <div class="card"><button id="outBtn" class="danger">Sign out</button></div>`;
 
@@ -656,8 +670,13 @@ function viewSettings() {
     await loadAll(); viewSettings();
   };
   $('#exportBtn').onclick = exportCsv;
+  $('#bkNow2').onclick = backupNow;
+  $('#restoreFile').onchange = e => restoreBackup(e.target.files[0]);
   $('#importFile').onchange = e => importCsv(e.target.files[0]);
-  $('#outBtn').onclick = async () => { localStorage.removeItem(CACHE_KEY); await sb.auth.signOut(); location.reload(); };
+  $('#outBtn').onclick = async () => {
+    const n = getQueue().length;
+    if (n && !confirm(`${n} offline ${n === 1 ? 'entry has' : 'entries have'} not uploaded yet and will be lost if you sign out. Sign out anyway?`)) return;
+    localStorage.removeItem(QUEUE_KEY); localStorage.removeItem(CACHE_KEY); await sb.auth.signOut(); location.reload(); };
 }
 function billRow(b) {
   return `<div class="billRow card" data-id="${b.id}" style="background:#f8fafc;box-shadow:none;padding:10px;margin-bottom:8px">
@@ -725,6 +744,210 @@ async function importCsv(file) {
     if (error) { toast('Import failed: ' + error.message); return; }
   }
   await loadAll(); toast(`Imported ${out.length} transactions`); S.listMonth = 'all'; S.view = 'list'; render();
+}
+
+/* ================= A: break down "Mixed expenses" ================= */
+const MIXED = 'Mixed expenses';
+const NOT_SPEND = ['Business income', 'Income', 'Salary', 'Freelance income', 'Own-account transfer', 'Friend repayment', MIXED];
+const GUESS = [[/grocer|bazar|murgi|egg|rice|chal|dal|vegetable|fish|meat|oil\b/i, 'Grocery'], [/medic|doctor|dr\b|medi|ousd|osud|pharma|hospital|test/i, 'Medical'],
+  [/perfume|cream|face ?wash|shampoo|soap|salon|hair|cut/i, 'Personal care'], [/shirt|pant|trous|truser|jaket|jacket|shoe|dress|cloth|boxer|underw|panjabi|saree/i, 'Clothing'],
+  [/gym|creatine|protein|pull ?up/i, 'Gym'], [/food|treat|coffe|tea|snack|restaurant|lunch|dinner|biryani|pizza|burger/i, 'Outdoor food'],
+  [/gift|biya|wedding|akika|eid/i, 'Gifts/events'], [/current|electric|bidyut/i, 'Electricity'], [/fuel|petrol|octane/i, 'Fuel'],
+  [/recharge|mb\b|data pack/i, 'Mobile recharge'], [/phone|speaker|headphone|charger|laptop|electronic|fryer|giser|geyser/i, 'Electronics'],
+  [/chair|table|furniture|bed|almirah/i, 'Furniture'], [/ticket|bus|uber|pathao|rickshaw|cng|train|travel|tour/i, 'Travel'], [/rent|basha|bhara/i, 'Rent'],
+  [/book|course|school|fee/i, 'Education'], [/sadaq|sadak|donat|zakat/i, 'Donation']];
+function guessExp(note, names) { for (const [re, n] of GUESS) if (re.test(note) && names.includes(n)) return n; return ''; }
+/* reads "perfume-2200, pant-1100, jaket-3.6k" style notes into lines */
+function parseItems(desc, total) {
+  const out = [], re = /([A-Za-z][A-Za-z .'\/&]*?)\s*[-=:]\s*(\d+(?:\.\d+)?)\s*(k)?(?![\d.])/gi; let m;
+  while ((m = re.exec(desc || ''))) {
+    let v = parseFloat(m[2]);
+    if (m[3] || (v < 100 && m[2].includes('.'))) v *= 1000;
+    if (v > 0) out.push({ note: m[1].trim(), amount: Math.round(v) });
+  }
+  const s = out.reduce((a, x) => a + x.amount, 0);
+  return s > 0 && s <= total + 0.001 ? out : [];
+}
+const num = v => parseFloat(String(v ?? '').replace(/[,৳\s]/g, '')) || 0;
+function openSplit(t) {
+  if (t.pending) return toast('Wait until this entry is uploaded, then break it down');
+  if (!navigator.onLine) return toast('Breaking down needs internet');
+  const total = +t.amount;
+  const names = active('expense').map(o => o.name).filter(n => !NOT_SPEND.includes(n));
+  const blank = () => ({ note: '', amount: '', exp: '' });
+  let lines = parseItems(t.description, total).map(x => ({ ...x, exp: guessExp(x.note, names) }));
+  if (!lines.length) lines = [blank(), blank()];
+  delete $('#sheet').dataset.modal;
+  const draw = () => {
+    openSheet(`<h3 style="margin-bottom:2px">Break down ${money(total)}</h3>
+      <p class="mut" style="margin-top:0">${fmtDate(t.tx_date)} · Mixed expenses${t.description ? ' · ' + esc(t.description) : ''}</p>
+      <div id="spLines">${lines.map((l, i) => `<div class="spl" data-i="${i}">
+        <select class="spE">${optionsHtml(names, l.exp, 'Category…')}</select>
+        <input class="spA" inputmode="decimal" placeholder="৳" value="${esc(l.amount)}">
+        <input class="spN" placeholder="What was it? (optional)" value="${esc(l.note)}">
+        <button type="button" class="link spX" title="Remove line">✕</button></div>`).join('')}</div>
+      <button type="button" class="sm" id="spAdd">+ Add line</button>
+      <p id="spLeft" style="margin:12px 0 0"></p>
+      <div class="row" style="margin-top:14px"><span class="grow"></span><button id="spCancel">Cancel</button><button class="primary" id="spSave">Save breakdown</button></div>`);
+    const read = () => document.querySelectorAll('.spl').forEach(el => { const l = lines[+el.dataset.i]; l.exp = $('.spE', el).value; l.amount = $('.spA', el).value; l.note = $('.spN', el).value; });
+    const left = () => {
+      read(); const s = lines.reduce((a, l) => a + num(l.amount), 0), r = total - s;
+      $('#spLeft').innerHTML = r < -0.004 ? `<b class="neg">Lines add up to ${money(s)} — ${money(-r)} more than the total</b>`
+        : `Broken down: <b>${money(s)}</b> · stays in Mixed: <b>${money(r)}</b>`;
+      return r;
+    };
+    document.querySelectorAll('.spl input, .spl select').forEach(el => { el.oninput = left; el.onchange = left; });
+    document.querySelectorAll('.spX').forEach(b => b.onclick = () => { read(); lines.splice(+b.closest('.spl').dataset.i, 1); if (!lines.length) lines.push(blank()); draw(); });
+    $('#spAdd').onclick = () => { read(); lines.push(blank()); draw(); };
+    $('#spCancel').onclick = closeSheet;
+    $('#spSave').onclick = async () => {
+      if (left() < -0.004) return toast('Lines add up to more than the total');
+      const use = lines.map(l => ({ ...l, amount: num(l.amount) })).filter(l => l.amount > 0);
+      if (!use.length) return toast('Add at least one line with an amount');
+      if (use.some(l => !l.exp)) return toast('Pick a category for each line');
+      const opt = n => list('expense').find(o => o.name === n) || {};
+      const btn = $('#spSave'); btn.disabled = true; btn.textContent = 'Saving…';
+      const { error } = await sb.rpc('split_transaction', { orig: t.id, parts: use.map(l => ({ amount: l.amount, expense_name: l.exp, budget: opt(l.exp).default_budget || '', area: opt(l.exp).default_area || '', description: l.note.trim() })) });
+      if (error) { btn.disabled = false; btn.textContent = 'Save breakdown'; return toast(isNetErr(error) ? 'No internet — try again when online' : error.message); }
+      const rest = total - use.reduce((a, l) => a + l.amount, 0);
+      closeSheet(); toast(`Broken down into ${use.length} ${use.length === 1 ? 'entry' : 'entries'}${rest > 0.004 ? ` · ${money(rest)} still Mixed` : ''} ✓`);
+      await loadTx(); render();
+    };
+    left();
+  };
+  draw();
+}
+async function askSplit(t) {
+  const go = await ask(`<h3>What was inside this ${money(t.amount)}?</h3><p class="mut">"Mixed expenses" hides where money goes. Break it into categories now — takes a few seconds.</p>`,
+    [{ label: 'Later', value: 'no' }, { label: 'Break it down', value: 'yes', cls: 'primary' }]);
+  if (go === 'yes') openSplit(t);
+}
+function openMixedList() {
+  const m = S.txs.filter(t => t.expense_name === MIXED && !t.pending).sort((a, b) => b.amount - a.amount);
+  delete $('#sheet').dataset.modal;
+  openSheet(`<h3>Break down old "Mixed expenses"</h3><p class="mut" style="margin-top:0">${m.length} entries, biggest first. Tap one to split it into real categories.</p>
+    <div id="mixList">${m.slice(0, 60).map(txRow).join('') || '<p class="mut">Nothing left — all broken down ✓</p>'}</div>
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button id="mlClose">Close</button></div>`);
+  $('#mlClose').onclick = closeSheet;
+  $('#mixList').querySelectorAll('.tx').forEach(r => r.onclick = () => openSplit(S.txs.find(x => x.id === r.dataset.id)));
+}
+
+/* ================= B: save entries without internet ================= */
+const QUEUE_KEY = 'pf_queue_v1';
+const getQueue = () => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY)) || []; } catch (e) { return []; } };
+const setQueue = q => { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); updateOfflineBar(); };
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
+function asView(r) {
+  const y = typeOf(r.tx_type) || {};
+  return { ...r, month: ym(r.month_override || r.tx_date) + '-01', cash_effect: +r.amount * (y.cash_sign || 0), treatment: y.treatment, earned_income: !!y.earned_income, created_at: r.created_at || new Date().toISOString(), pending: true };
+}
+function mergePending() {
+  const have = new Set(S.txs.map(t => t.id));
+  const p = getQueue().filter(r => !have.has(r.id)).map(asView);
+  if (p.length) S.txs = p.concat(S.txs).sort((a, b) => b.tx_date.localeCompare(a.tx_date) || String(b.created_at).localeCompare(String(a.created_at)));
+}
+/* new entries: online → database; no internet → kept on this phone, uploaded later. returns 'saved' | 'queued' | null */
+async function saveRows(rows) {
+  rows.forEach(r => { r.id = r.id || newId(); });
+  if (navigator.onLine) {
+    const { error } = await sb.from('transactions').insert(rows);
+    if (!error) { await loadTx(); return 'saved'; }
+    if (!isNetErr(error)) { toast(error.message); return null; }
+  }
+  const now = new Date().toISOString();
+  setQueue(getQueue().concat(rows.map(r => ({ ...r, created_at: now }))));
+  mergePending(); saveCache(); S.offline = true; updateOfflineBar();
+  toast('No internet — saved on this phone. It uploads automatically.');
+  return 'queued';
+}
+let flushing = false;
+async function flushQueue() {
+  const q = getQueue(); if (!q.length || flushing || !navigator.onLine) return 0;
+  flushing = true;
+  try {
+    const rows = q.map(({ created_at, pending, ...r }) => r);
+    const { error } = await sb.from('transactions').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) { if (!isNetErr(error)) toast('Upload failed: ' + error.message); return 0; }
+    const sent = new Set(rows.map(r => r.id));
+    setQueue(getQueue().filter(r => !sent.has(r.id)));
+    toast(`Uploaded ${rows.length} offline ${rows.length === 1 ? 'entry' : 'entries'} ✓`);
+    return rows.length;
+  } finally { flushing = false; }
+}
+function updateOfflineBar() {
+  const el = $('#offline'); if (!el) return;
+  const n = getQueue().length, off = S.offline || !navigator.onLine;
+  el.innerHTML = off ? `Offline — showing your saved data. New entries are kept on this phone${n ? ` (<b>${n} waiting</b>)` : ''} and upload when you're back online.`
+    : n ? `${n} offline ${n === 1 ? 'entry' : 'entries'} waiting to upload… <button class="link" id="syncNow">Upload now</button>` : '';
+  el.classList.toggle('hidden', !off && !n);
+  const s = $('#syncNow'); if (s) s.onclick = async () => { if (await flushQueue()) { await loadTx(); render(); } };
+}
+
+/* ================= C: monthly backup ================= */
+const TX_COLS = ['id', 'tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month_override', 'source', 'review_note', 'created_at', 'budget_month'];
+const lastBackup = () => { const a = S.settings.last_backup, b = localStorage.getItem('pf_last_backup'); return [a, b].filter(Boolean).sort().pop() || null; };
+const daysSince = iso => iso ? Math.floor((Date.now() - new Date(iso)) / 864e5) : Infinity;
+function backupDue() { return daysSince(lastBackup()) >= 30 && daysSince(localStorage.getItem('pf_backup_snooze')) >= 3 && S.txs.length > 0; }
+function backupCard() {
+  if (!backupDue()) return '';
+  const lb = lastBackup();
+  return `<div class="card" id="backupBar" style="border-left:4px solid #2563eb"><b>Monthly backup</b>
+    <div class="mut" style="font-size:13px">${lb ? `Last backup ${daysSince(lb)} days ago.` : 'You have never backed up.'} One tap — then choose <b>Google Drive</b> (or Gmail) to keep a safe copy.</div>
+    <div class="row" style="margin-top:8px"><button class="primary" id="bkNow">Back up now</button><button class="link" id="bkLater">Later</button></div></div>`;
+}
+function wireBackup() {
+  const b = $('#bkNow'); if (b) b.onclick = backupNow;
+  const l = $('#bkLater'); if (l) l.onclick = () => { localStorage.setItem('pf_backup_snooze', new Date().toISOString()); $('#backupBar').remove(); };
+}
+function buildBackup() {
+  return { app: 'personal-finance', version: 1, created_at: new Date().toISOString(), counts: { transactions: S.txs.length },
+    tables: { transactions: S.txs.map(t => Object.fromEntries(TX_COLS.map(c => [c, t[c] ?? null]))), options: S.opts.map(({ id, ...o }) => o),
+      tx_types: S.types, budget_targets: S.targets, fixed_bills: S.bills.map(({ id, ...b }) => b),
+      app_settings: Object.entries(S.settings).filter(([k]) => k !== 'last_backup').map(([key, value]) => ({ key, value })) } };
+}
+async function backupNow() {
+  const data = buildBackup(), text = JSON.stringify(data), name = `finance-backup-${today()}.json`;
+  let how = 'download';
+  try {
+    for (const f of [new File([text], name, { type: 'application/json' }), new File([text], name.replace(/json$/, 'txt'), { type: 'text/plain' })]) {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) {
+        await navigator.share({ files: [f], title: 'Finance backup', text: `Personal Finance backup ${today()} — ${data.counts.transactions} transactions` });
+        how = 'share'; break;
+      }
+    }
+  } catch (e) { if (e.name === 'AbortError') return toast('Backup cancelled'); }
+  if (how === 'download') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); }
+  const at = new Date().toISOString(); localStorage.setItem('pf_last_backup', at); S.settings.last_backup = at;
+  if (navigator.onLine) sb.from('app_settings').upsert({ key: 'last_backup', value: at }).then(() => {});
+  toast(how === 'share' ? 'Backup saved ✓' : 'Backup downloaded ✓ — keep a copy in Google Drive');
+  render();
+}
+async function restoreBackup(file) {
+  if (!file) return;
+  if (!navigator.onLine) return toast('Restoring needs internet');
+  let d; try { d = JSON.parse(await file.text()); } catch (e) { return toast('That file is not a backup'); }
+  if (d.app !== 'personal-finance' || !d.tables) return toast('That file is not a Personal Finance backup');
+  const T = d.tables;
+  const go = await ask(`<h3>Restore this backup?</h3><p>Made ${fmtDate(String(d.created_at).slice(0, 10))}: <b>${(T.transactions || []).length}</b> transactions, plus categories, budgets and bills.</p>
+    <p class="mut">Nothing is deleted or overwritten. Entries already here stay as they are; missing ones are added back.</p>`,
+    [{ label: 'Cancel', value: 'no' }, { label: 'Restore', value: 'yes', cls: 'primary' }]);
+  if (go !== 'yes') return;
+  toast('Restoring…');
+  const steps = [['tx_types', T.tx_types, 'name'], ['options', (T.options || []).map(({ id, ...o }) => o), 'kind,name'], ['budget_targets', T.budget_targets, 'category'], ['app_settings', T.app_settings, 'key']];
+  for (const [tb, rows, key] of steps) {
+    if (!rows || !rows.length) continue;
+    const { error } = await sb.from(tb).upsert(rows, { onConflict: key, ignoreDuplicates: true });
+    if (error) return toast(`Restore failed (${tb}): ${error.message}`);
+  }
+  const have = new Set(S.bills.map(b => b.name));
+  const bills = (T.fixed_bills || []).filter(b => !have.has(b.name)).map(({ id, ...b }) => b);
+  if (bills.length) { const { error } = await sb.from('fixed_bills').insert(bills); if (error) return toast('Restore failed (bills): ' + error.message); }
+  const txs = T.transactions || [];
+  for (let i = 0; i < txs.length; i += 500) {
+    const { error } = await sb.from('transactions').upsert(txs.slice(i, i + 500), { onConflict: 'id', ignoreDuplicates: true });
+    if (error) return toast('Restore failed: ' + error.message);
+  }
+  await loadAll(); toast(`Backup restored ✓ (${S.txs.length} transactions now)`); render();
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -92,3 +92,9 @@ details summary{font-size:13px}
 
 #offline{background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:10px;margin:10px 14px 0;font-size:13px}
 #installBar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}#installBar>div:first-child{flex:1 1 200px}
+
+.spl{display:grid;grid-template-columns:minmax(0,1.3fr) 100px minmax(0,1.2fr) 28px;gap:6px;margin-bottom:8px;align-items:center}
+.spl>*{min-width:0;width:100%;margin:0;box-sizing:border-box}
+.spl .spX{width:28px;padding:0}
+#sheetBody p{overflow-wrap:anywhere}
+@media(max-width:760px){.spl{grid-template-columns:minmax(0,1fr) 88px 28px;padding-bottom:8px;border-bottom:1px solid var(--line)}.spl .spN{grid-column:1/3;grid-row:2}.spl .spX{grid-column:3;grid-row:1}}
