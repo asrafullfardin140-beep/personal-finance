@@ -859,15 +859,10 @@ function parseSheet(text) {
   });
   return { rows, skipped };
 }
-/* turn a sheet row into a transaction (same month rule as the first import) */
+/* turn a sheet row into a transaction, exactly as the sheet has it (the sheet's month wins over the date) */
 function sheetTx(r) {
-  const t = { tx_date: r.tx_date, amount: r.amount, tx_type: r.tx_type, budget: r.budget, area: r.area, expense_name: r.expense_name, description: r.description,
+  return { tx_date: r.tx_date, amount: r.amount, tx_type: r.tx_type, budget: r.budget, area: r.area, expense_name: r.expense_name, description: r.description,
     person: r.person, month_override: r.mo ? r.mo + '-01' : null, source: r.source, review_note: r.review_note, budget_month: null };
-  if (r.mo && r.mo !== r.tx_date.slice(0, 7)) {
-    const note = `Sheet month: ${MON[+r.mo.slice(5) - 1]} ${r.mo.slice(0, 4)}`;
-    t.review_note = t.review_note ? `${note}. ${t.review_note}` : note; t.month_override = null;
-  }
-  return t;
 }
 async function fetchSheetRows() {
   let all = [], from = 0;
