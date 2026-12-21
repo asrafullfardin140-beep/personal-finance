@@ -19,13 +19,12 @@
   <form id="authBox" class="card auth-card"></form>
 </div>
 <div id="app" class="hidden">
-  <nav id="nav">
+  <nav id="nav" aria-label="Main">
     <div class="brand">৳ Finance</div>
-    <button data-view="add" class="active"><span>＋</span>Add</button>
-    <button data-view="list"><span>☰</span>Transactions</button>
-    <button data-view="dash"><span>▥</span>Dashboard</button>
-    <button data-view="reports"><span>📊</span>Reports</button>
-    <button data-view="settings"><span>⚙</span>Settings</button>
+    <button data-view="home" class="active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></svg>Home</button>
+    <button data-view="add" class="nav-add"><span class="plus"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>Add</button>
+    <button data-view="list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>History</button>
+    <button data-view="more"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
   </nav>
   <div id="offline" class="hidden">Offline — showing your last saved data. New entries need internet.</div>
   <main id="main"></main>

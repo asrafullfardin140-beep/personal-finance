@@ -2,7 +2,7 @@ const SUPABASE_URL = 'https://bhmrawvthetzcajnsgmo.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_kIavz3iqbiWm5ULa_S-zOA_I6q08NzU';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-const S = { types: [], opts: [], txs: [], targets: [], bills: [], settings: {}, view: 'add', listMonth: 'all', dashMonth: null, q: '', fType: '', signup: false, mixRange: 3 };
+const S = { types: [], opts: [], txs: [], targets: [], bills: [], settings: {}, view: 'home', addKind: 'spent', listMonth: 'all', dashMonth: null, q: '', fType: '', signup: false, mixRange: 3 };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (n < 0 ? '−' : '') + '৳' + Math.abs(Math.round(Number(n || 0))).toLocaleString('en-IN');
@@ -202,7 +202,7 @@ function openApp(offline) {
   updateOfflineBar();
   $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
   const v = new URLSearchParams(location.search).get('view');
-  if (v && ['add', 'list', 'dash', 'reports', 'settings'].includes(v)) { S.view = v; history.replaceState(null, '', APP_URL); }
+  if (v && ['home', 'add', 'list', 'more', 'dash', 'reports', 'settings'].includes(v)) { S.view = v; history.replaceState(null, '', APP_URL); }
   render();
 }
 addEventListener('online', async () => {
@@ -241,7 +241,7 @@ async function loadTx() {
 let installEvt = null;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!$('#app').classList.contains('hidden') && ['add', 'settings'].includes(S.view)) render(); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!$('#app').classList.contains('hidden') && ['home', 'more', 'settings'].includes(S.view)) render(); });
 addEventListener('appinstalled', () => { installEvt = null; localStorage.setItem('pf_installed', '1'); toast('Installed ✓ — open it from your home screen'); render(); });
 function installCard(always) {
   if (isStandalone()) return always ? '<div class="card" id="installBar"><h3 style="margin:0">App</h3><p class="mut" style="margin:0">Installed ✓ You are using the app version.</p></div>' : '';
@@ -250,7 +250,7 @@ function installCard(always) {
     : isIOS ? '<span class="mut" style="font-size:13px">In Safari tap <b>Share ⬆︎</b> → <b>Add to Home Screen</b></span>'
     : '<span class="mut" style="font-size:13px">In Chrome tap <b>⋮</b> → <b>Install app</b> (or Add to Home screen)</span>';
   return `<div class="card" id="installBar"><div><b>Use it as an app</b><div class="mut" style="font-size:13px">Opens full-screen from your home screen, works offline.</div></div>
-    <div class="row" style="margin:0;align-items:center">${how}${always ? '' : '<button class="link" id="installHide" title="Hide">✕</button>'}</div></div>`;
+    <div class="row" style="margin:0;align-items:center">${how}${always ? '' : '<button class="link" id="installHide">Hide</button>'}</div></div>`;
 }
 function wireInstall() {
   const b = $('#installBtn'); if (b) b.onclick = async () => { installEvt.prompt(); const r = await installEvt.userChoice; installEvt = null; if (r.outcome !== 'accepted') render(); };
@@ -258,15 +258,30 @@ function wireInstall() {
 }
 
 /* ================= navigation & sheets ================= */
-document.querySelectorAll('#nav button').forEach(b => b.onclick = () => { S.view = b.dataset.view; render(); window.scrollTo(0, 0); });
+const ICON = {
+  chev: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+  back: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  chart: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  report: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>',
+  upload: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></svg>',
+  shield: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
+  gear: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
+  phone: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>'
+};
+const NAV_OF = { home: 'home', add: 'add', list: 'list', more: 'more', dash: 'more', reports: 'more', settings: 'more' };
+function go(v) { S.view = v; render(); window.scrollTo(0, 0); }
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dataset.view));
 function render() {
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === S.view));
-  ({ add: viewAdd, list: viewList, dash: viewDash, reports: viewReports, settings: viewSettings })[S.view]();
-  if (S.view === 'add' || S.view === 'settings') {
-    const m = $('#main'), html = installCard(S.view === 'settings');
-    if (html && !$('#installBar')) m.insertAdjacentHTML(S.view === 'add' ? 'afterbegin' : 'beforeend', html);
+  document.querySelectorAll('#nav button').forEach(b => { const on = b.dataset.view === NAV_OF[S.view]; b.classList.toggle('active', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
+  ({ home: viewHome, add: viewAdd, list: viewList, more: viewMore, dash: viewDash, reports: viewReports, settings: viewSettings })[S.view]();
+  const m = $('#main');
+  if (['dash', 'reports', 'settings'].includes(S.view)) m.insertAdjacentHTML('afterbegin', `<button class="back" data-go="more">${ICON.back}More</button>`);
+  if (['home', 'more', 'settings'].includes(S.view)) {
+    const html = installCard(S.view === 'settings');
+    if (html && !$('#installBar')) m.insertAdjacentHTML('beforeend', html);
     wireInstall();
   }
+  m.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 }
 function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); }
 function closeSheet() { $('#sheet').classList.add('hidden'); }
@@ -287,14 +302,14 @@ function ask(html, buttons, needText) {
 }
 
 /* ================= transaction form ================= */
-function formHtml(t) {
+function formHtml(t, quick) {
   t = t || { tx_type: 'Expense', tx_date: today(), amount: '', budget: 'Wants', area: 'Personal', expense_name: '', description: '', person: '', month_override: null, budget_month: null };
   const types = S.types.filter(x => x.active || x.name === t.tx_type).map(x => x.name);
   const mo = t.month_override ? ym(t.month_override) : '';
   const fm = t.budget_month ? ym(t.budget_month) : addMonths(ym(t.month_override || t.tx_date), 1);
-  return `
-  <label>Amount (BDT)</label>
-  <input id="f_amount" class="amount" inputmode="decimal" placeholder="0" value="${esc(t.amount)}">
+  return `${quick ? '' : `
+  <label for="f_amount">Amount (BDT)</label>
+  <input id="f_amount" class="amount" inputmode="decimal" placeholder="0" value="${esc(t.amount)}">`}
   <label>Type</label>
   <div class="seg" id="f_types">${types.filter(n => COMMON.includes(n)).map(n => `<button type="button" data-v="${esc(n)}" class="${n === t.tx_type ? 'on' : ''}">${esc(n)}</button>`).join('')}
     <select id="f_more" style="width:auto;min-height:38px;padding:6px 10px;font-size:13px" class="${COMMON.includes(t.tx_type) ? '' : 'on'}">${optionsHtml(types.filter(n => !COMMON.includes(n)), COMMON.includes(t.tx_type) ? '' : t.tx_type, 'More types…')}</select></div>
@@ -334,6 +349,8 @@ function wireForm(root) {
       else { setv('#f_budget', 'Not applicable'); setv('#f_area', 'Not applicable'); }
     }
   }
+  root.getType = () => type;
+  root.setType = v => { const b = [...root.querySelectorAll('#f_types button')].find(x => x.dataset.v === v); if (!b) more.value = v; pick(v, b || null); };
   $('#f_exp', root).onchange = e => {
     const o = list('expense').find(x => x.name === e.target.value);
     if ((type === 'Expense' || type === 'Savings/investment') && o) {
@@ -397,43 +414,125 @@ async function saveFirst(row) {
   if (rows.length && (await saveRows(rows)) === 'saved') toast('Saving & investment recorded');
 }
 
-/* ================= Add view ================= */
-function monthStrip(b) {
-  const w = b.wants;
+/* ================= Home ================= */
+function viewHome() {
+  const m = ym(today()), b = budget(m), w = b.wants;
   const perDay = w && w.left > 0 && b.daysLeft > 0 ? w.left / b.daysLeft : 0;
-  return `<div class="card strip"><div class="row"><b class="grow">${monthLabel(b.m)} budget</b><small class="mut">from ${money(b.base)} income</small></div>
-    ${b.base <= 0 ? `<p class="mut" style="margin:6px 0 0">No income is set to fund ${monthLabel(b.m)} yet. Add income and choose ${monthLabel(b.m)} as its budget month.</p>` : `
-    <div class="kpis"><div><small>Wants left</small><b class="${w.left < 0 ? 'neg' : ''}">${money(w.left)}</b></div>
-    <div><small>Wants per day</small><b>${w.left > 0 ? money(perDay) : '৳0'}</b></div>
-    <div><small>Safe to spend</small><b class="${b.safe < 0 ? 'neg' : 'pos'}">${money(b.safe)}</b></div></div>
-    ${b.cats.filter(c => !c.save).map(c => `<div class="mini"><span>${c.cat}</span><div class="track"><i style="width:${Math.min(100, c.ratio * 100)}%;background:${barColor(c)}"></i></div><span>${Math.round(c.ratio * 100)}%</span></div>`).join('')}`}</div>`;
+  const due = b.bills.filter(x => x.status !== 'paid');
+  const glance = b.base <= 0
+    ? `<p class="lead">No income is set to pay for ${monthLabel(m)} yet.</p><p class="mut">Add the income you received and choose ${monthLabel(m)} as the month it pays for. Then this page shows what is safe to spend.</p>
+       <button class="primary" id="addIncome">Add income</button>`
+    : `<div class="safe"><span class="mut">Safe to spend</span><b class="${b.safe < 0 ? 'neg' : ''}">${money(b.safe)}</b><span class="mut">after bills and saving goals, from ${money(b.base)} income</span></div>
+       <p class="wants">${w.left < 0 ? `<b class="neg">Wants over by ${money(-w.left)}</b> — try to stop Wants spending this month.` : `<b>${money(w.left)}</b> left for Wants${perDay ? ` · about <b>${money(perDay)}</b> a day` : ''}`}</p>
+       <div class="cats">${b.cats.map(c => `<div class="mini"><span>${esc(c.cat)}</span><div class="track"><i style="width:${Math.min(100, c.ratio * 100)}%;background:${barColor(c)}"></i></div><span>${Math.round(c.ratio * 100)}%</span></div>`).join('')}</div>`;
+  $('#main').innerHTML = `<header class="home-head"><h2>${monthLabel(m)}</h2><span class="mut">${b.daysLeft} ${b.daysLeft === 1 ? 'day' : 'days'} left</span></header>
+  ${backupCard()}
+  <section class="card glance">${glance}</section>
+  ${due.length ? `<section class="card"><div class="row"><h3 class="grow">Bills to pay</h3><span class="mut">${money(b.unpaid)}</span></div>
+    ${due.map(x => `<div class="bill"><span class="dot ${x.status}"></span><span class="grow">${esc(x.name)}</span><span>${money(x.due)}</span></div>`).join('')}</section>` : b.bills.length ? `<p class="allpaid">All ${b.bills.length} fixed bills paid this month.</p>` : ''}
+  <section class="card"><div class="row"><h3 class="grow">Recent</h3><button class="link" data-go="list">See all</button></div><div id="recent"></div></section>
+  <label class="card mi"><input class="sheetFile" type="file" accept=".csv,text/csv" hidden>${ICON.upload}<span class="grow"><b>Update from Google Sheet</b><small>${S.settings.last_sheet_sync ? `Last updated ${fmtDate(String(S.settings.last_sheet_sync).slice(0, 10))}` : 'Upload the Transactions CSV — only new rows are added'}</small></span>${ICON.chev}</label>`;
+  $('#recent').innerHTML = S.txs.slice(0, 5).map(t => txRow(t, true)).join('') || '<p class="mut">Nothing recorded yet. Tap Add to record your first entry.</p>';
+  bindRows($('#recent')); wireBackup(); wireSheetCard();
+  if ($('#addIncome')) $('#addIncome').onclick = () => { S.addKind = 'received'; go('add'); };
+}
+
+/* ================= Add: amount → category → save ================= */
+const ADDK = { spent: { label: 'Spent', def: 'Expense', ask: 'On what?' }, received: { label: 'Received', def: 'Income', ask: 'From where?' }, saved: { label: 'Saved', def: 'Savings/investment', ask: 'Into what?' } };
+const kindTypes = k => k === 'spent' ? ['Expense'] : k === 'saved' ? ['Savings/investment'] : S.types.filter(t => t.cash_sign > 0).map(t => t.name);
+/* the categories you use most, with the budget + area you usually give them */
+function quickPicks(kind) {
+  const types = kindTypes(kind), since = addMonths(ym(today()), -9) + '-01', seen = new Map();
+  const top = o => Object.entries(o).sort((x, y) => y[1] - x[1])[0]?.[0] || '';
+  for (const t of S.txs) {
+    if (!types.includes(t.tx_type) || t.tx_date < since) continue;
+    const exp = t.expense_name || '';
+    if ((kind === 'spent' && !exp) || /^(unspecified|others?)$/i.test(exp)) continue;
+    const label = kind === 'received' ? (t.tx_type === 'Income' && exp && exp !== 'Income' ? exp : t.tx_type) : exp || (kind === 'saved' ? t.budget || 'Saving' : t.tx_type);
+    const e = seen.get(label) || seen.set(label, { label, n: 0, type: {}, exp: {}, b: {}, a: {} }).get(label);
+    e.n++; [['type', t.tx_type], ['exp', exp], ['b', t.budget || ''], ['a', t.area || '']].forEach(([k, v]) => e[k][v] = (e[k][v] || 0) + 1);
+  }
+  let picks = [...seen.values()].sort((x, y) => y.n - x.n).slice(0, kind === 'spent' ? 9 : 5).map(e => ({ label: e.label, type: top(e.type), exp: top(e.exp), budget: top(e.b), area: top(e.a) }));
+  if (!picks.length && kind === 'spent') picks = active('expense').slice(0, 9).map(o => ({ label: o.name, type: 'Expense', exp: o.name, budget: o.default_budget || '', area: o.default_area || '' }));
+  if (!picks.length) picks = [{ label: ADDK[kind].def, type: ADDK[kind].def, exp: '', budget: kind === 'saved' ? 'Saving' : 'Not applicable', area: kind === 'saved' ? 'Saving' : 'Not applicable' }];
+  return picks;
 }
 function viewAdd() {
-  const b = budget(ym(today()));
-  $('#main').innerHTML = `${backupCard()}${monthStrip(b)}
-  <label class="card row sheetQuick" style="margin-bottom:14px;cursor:pointer;align-items:center"><input class="sheetFile" type="file" accept=".csv,text/csv" style="display:none"><span class="grow"><b>Added things in your Google Sheet?</b><br><small class="mut">Upload the Transactions CSV — only new rows are added.</small></span><span class="btnlike primary">⬆ Update</span></label>
-  <h2>Add transaction</h2><div class="card" id="addCard">${formHtml()}<button class="primary" id="saveBtn" style="width:100%;margin-top:16px">Save</button></div>
-  <h3>Recent</h3><div class="card" id="recent"></div>`;
-  const get = wireForm($('#addCard')); wireBackup(); wireSheetCard();
+  const kind = S.addKind in ADDK ? S.addKind : 'spent', picks = quickPicks(kind), K = ADDK[kind];
+  const t0 = { tx_type: K.def, tx_date: today(), amount: '', budget: kind === 'spent' ? '' : kind === 'saved' ? 'Saving' : 'Not applicable', area: kind === 'spent' ? '' : kind === 'saved' ? 'Saving' : 'Not applicable', expense_name: '', description: '', person: '' };
+  $('#main').innerHTML = `<h2 class="sr-only">Add</h2>
+  <div class="card add" id="addCard">
+    <div class="kind" role="group" aria-label="What happened">${Object.entries(ADDK).map(([k, v]) => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${v.label}</button>`).join('')}</div>
+    <label class="amt-in" for="f_amount"><span aria-hidden="true">৳</span><input id="f_amount" inputmode="decimal" placeholder="0" autocomplete="off" enterkeyhint="done" aria-label="Amount in taka" value="${esc(S.addAmount || '')}"></label>
+    <p class="ask">${K.ask}</p>
+    <div class="chips" id="chips">${picks.map((p, i) => `<button type="button" class="chip" data-i="${i}" aria-pressed="false">${esc(p.label)}</button>`).join('')}<button type="button" class="chip ghost" id="chipOther">Other…</button></div>
+    <p class="sum" id="sum"></p>
+    <details id="moreBox"><summary>More details</summary>${formHtml(t0, true)}</details>
+    <button class="primary save" id="saveBtn">Save</button>
+  </div>`;
+  S.addAmount = '';
+  const root = $('#addCard'), get = wireForm(root), amt = $('#f_amount');
+  if (kind !== 'spent') root.setType(K.def);
+  const sum = () => {
+    const v = id => $(id, root).value, d = v('#f_date');
+    const when = d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : d ? fmtDate(d) : 'No date';
+    const ty = root.getType(), ba = [...new Set([v('#f_budget'), v('#f_area')])].filter(x => x && x !== 'Not applicable');
+    const parts = [v('#f_exp') || (kind === 'spent' ? 'Pick what it was for' : ty), ...ba, isEarned(ty) && v('#f_funds') ? `pays for ${monthLabel(v('#f_funds'))}` : '', when].filter(Boolean);
+    $('#sum').innerHTML = `${esc(parts.join('  ·  '))} <button type="button" class="link" id="sumEdit">Change</button>`;
+    $('#sumEdit').onclick = () => { $('#moreBox').open = true; $('#moreBox').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  };
+  root.addEventListener('change', sum); sum();
+  const fit = () => { amt.style.width = Math.max(1, amt.value.length) + 0.4 + 'ch'; }; amt.addEventListener('input', fit); fit();
+  root.querySelectorAll('.kind button').forEach(b => b.onclick = () => { S.addKind = b.dataset.k; S.addAmount = amt.value; viewAdd(); });
+  root.querySelectorAll('.chip[data-i]').forEach(c => c.onclick = () => {
+    const p = picks[+c.dataset.i], set = (id, v) => { const el = $(id, root); if (v && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v)); el.value = v || ''; };
+    root.querySelectorAll('.chip').forEach(x => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
+    c.classList.add('on'); c.setAttribute('aria-pressed', 'true');
+    root.setType(p.type); set('#f_exp', p.exp); set('#f_budget', p.budget); set('#f_area', p.area); sum();
+    if (!amt.value) amt.focus();
+  });
+  $('#chipOther').onclick = () => { $('#moreBox').open = true; $('#f_exp', root).focus(); };
+  if (matchMedia('(hover: none)').matches || !amt.value) setTimeout(() => amt.focus({ preventScroll: true }), 50);
   $('#saveBtn').onclick = async () => {
-    let row = get(); if (!row) return;
+    let row = get(); if (!row) return amt.focus();
+    if (row.tx_type === 'Expense' && !row.expense_name) { toast('Tap what it was for'); return; }
     row = await brakes(row); if (!row) return toast('Not saved');
     const res = await saveRows([row]); if (!res) return;
-    if (res === 'saved') toast('Saved');
+    if (res === 'saved') toast(`Saved ${money(row.amount)}${row.expense_name ? ' · ' + row.expense_name : ''}`);
     if (isEarned(row.tx_type)) await saveFirst(row);
     viewAdd();
     if (res === 'saved' && row.tx_type === 'Expense' && row.expense_name === MIXED) { const t = S.txs.find(x => x.id === row.id); if (t) await askSplit(t); }
   };
-  $('#recent').innerHTML = S.txs.slice(0, 8).map(txRow).join('') || '<div class="t2">No transactions yet</div>';
-  bindRows($('#recent'));
+}
+const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+
+/* ================= More ================= */
+function viewMore() {
+  const lb = lastBackup(), ls = S.settings.last_sheet_sync;
+  const item = (v, icon, title, sub) => `<button class="mi" data-go="${v}">${icon}<span class="grow"><b>${title}</b><small>${sub}</small></span>${ICON.chev}</button>`;
+  $('#main').innerHTML = `<h2>More</h2><div class="card menu">
+    ${item('dash', ICON.chart, 'Budget details', 'Every category, fixed bills, emergency buffer')}
+    ${item('reports', ICON.report, 'Reports', 'Month by month, and what is inside Mixed expenses')}
+    <label class="mi"><input class="sheetFile" type="file" accept=".csv,text/csv" hidden>${ICON.upload}<span class="grow"><b>Update from Google Sheet</b><small>${ls ? `Last updated ${fmtDate(String(ls).slice(0, 10))}` : 'Upload the Transactions CSV — only new rows are added'}</small></span>${ICON.chev}</label>
+    <button class="mi" id="bkMenu">${ICON.shield}<span class="grow"><b>Back up now</b><small>${lb ? `Last backup ${fmtDate(String(lb).slice(0, 10))}` : 'Never backed up yet'}</small></span>${ICON.chev}</button>
+    ${item('settings', ICON.gear, 'Settings', 'Categories, fixed bills, limits, restore a backup')}
+  </div>`;
+  wireSheetCard(); $('#bkMenu').onclick = backupNow;
 }
 
-function txRow(t) {
+function txRow(t, withDate) {
   const c = Number(t.cash_effect);
-  const funds = isEarned(t.tx_type) ? ` · funds ${monthLabel(fundsMonth(t))}` : '';
-  return `<div class="tx" data-id="${t.id}" style="cursor:pointer"><div><div class="t1">${esc(t.expense_name || t.tx_type)}${t.person ? ' · ' + esc(t.person) : ''}</div>
-  <div class="t2">${fmtDate(t.tx_date)} · ${esc(t.tx_type)}${t.budget && t.budget !== 'Not applicable' ? ' · ' + esc(t.budget) : ''}${t.area && t.area !== 'Not applicable' ? ' · ' + esc(t.area) : ''}${funds}${t.description ? ' · ' + esc(t.description) : ''}${t.pending ? ' · <b style="color:#b45309">⏳ not uploaded yet</b>' : ''}</div></div>
-  <div class="amt ${c < 0 ? 'neg' : c > 0 ? 'pos' : 'zero'}">${c === 0 ? money(t.amount) : (c < 0 ? '−' : '+') + money(Math.abs(c))}</div></div>`;
+  const funds = isEarned(t.tx_type) ? `pays for ${monthLabel(fundsMonth(t))}` : '';
+  const bits = [withDate ? dayLabel(t.tx_date) : '', t.tx_type !== 'Expense' ? t.tx_type : '', t.budget && t.budget !== 'Not applicable' ? t.budget : '', funds, t.description].filter(Boolean);
+  return `<button type="button" class="tx" data-id="${t.id}"><span class="tx-main"><span class="t1">${esc(t.expense_name || t.tx_type)}${t.person ? ' · ' + esc(t.person) : ''}</span>
+  <span class="t2">${esc(bits.join(' · '))}${t.pending ? ' <span class="tag part">Not uploaded yet</span>' : ''}</span></span>
+  <span class="amt ${c < 0 ? 'neg' : c > 0 ? 'pos' : 'zero'}">${c === 0 ? money(t.amount) : (c < 0 ? '−' : '+') + money(Math.abs(c)).replace('−', '')}</span></button>`;
+}
+function dayLabel(d) {
+  if (d === today()) return 'Today';
+  if (d === addDays(today(), -1)) return 'Yesterday';
+  const x = new Date(d + 'T00:00:00');
+  return x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(d.slice(0, 4) !== today().slice(0, 4) ? { year: 'numeric' } : {}) });
 }
 function bindRows(root) { root.querySelectorAll('.tx').forEach(r => r.onclick = () => editTx(r.dataset.id)); }
 
@@ -469,18 +568,21 @@ function editTx(id) {
 function months() { return [...new Set(S.txs.map(txMonth).concat([ym(today())]))].sort().reverse(); }
 function viewList() {
   const ms = months();
-  $('#main').innerHTML = `<h2>Transactions</h2>
-  <div class="card"><div class="row">
-    <select id="lm" style="width:auto"><option value="all">All months</option>${ms.map(m => `<option value="${m}" ${m === S.listMonth ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>
-    <select id="lt" style="width:auto"><option value="">All types</option>${S.types.map(t => `<option ${t.name === S.fType ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
-    <input id="lq" class="grow" placeholder="Search…" value="${esc(S.q)}">
-  </div></div><div class="card" id="rows"></div>`;
+  $('#main').innerHTML = `<h2>History</h2>
+  <div class="filters"><input id="lq" type="search" placeholder="Search: grocery, rent, a name…" aria-label="Search" value="${esc(S.q)}">
+    <div class="row"><select id="lm" aria-label="Month"><option value="all">All months</option>${ms.map(m => `<option value="${m}" ${m === S.listMonth ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>
+    <select id="lt" aria-label="Type"><option value="">All types</option>${S.types.map(t => `<option ${t.name === S.fType ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>
+  <div id="rows"></div>`;
   const draw = () => {
     const q = S.q.toLowerCase();
     const rows = S.txs.filter(t => (S.listMonth === 'all' || txMonth(t) === S.listMonth) && (!S.fType || t.tx_type === S.fType) &&
       (!q || [t.description, t.expense_name, t.person, t.tx_type, t.budget, t.area].some(x => (x || '').toLowerCase().includes(q))));
     const sum = rows.reduce((a, t) => a + Number(t.cash_effect), 0);
-    $('#rows').innerHTML = `<div class="t2" style="margin-bottom:6px">${rows.length} entries · net ${money(sum)}</div>` + rows.slice(0, 300).map(txRow).join('') + (rows.length > 300 ? '<div class="t2">Showing first 300 — narrow the filter</div>' : '');
+    const days = []; let cur = null;
+    for (const t of rows.slice(0, 300)) { if (!cur || cur.d !== t.tx_date) days.push(cur = { d: t.tx_date, rows: [], net: 0 }); cur.rows.push(t); cur.net += Number(t.cash_effect) || 0; }
+    $('#rows').innerHTML = `<p class="mut count">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} · net ${money(sum)}</p>` +
+      (days.length ? `<div class="card daylist">${days.map(g => `<section class="day"><h3 class="day-h"><span>${dayLabel(g.d)}</span><span>${g.rows.length > 1 && g.net ? money(g.net) : ''}</span></h3>${g.rows.map(t => txRow(t)).join('')}</section>`).join('')}</div>` : '<p class="card mut">Nothing matches. Try another word or "All months".</p>') +
+      (rows.length > 300 ? '<p class="mut">Showing the newest 300 — pick a month to see the rest.</p>' : '');
     bindRows($('#rows'));
   };
   $('#lm').onchange = e => { S.listMonth = e.target.value; draw(); };
@@ -520,7 +622,7 @@ function viewDash() {
   <div class="card"><h3>Income vs expense · last 12 months</h3><div class="trend">${trend.map(([x, i, e]) => `<div class="pair"><i style="height:${i / mx * 100}%;background:#16a34a"></i><i style="height:${e / mx * 100}%;background:#dc2626"></i><span>${MON[+x.slice(5) - 1]}</span></div>`).join('')}</div>
   <div class="mut" style="font-size:12px">Green = income received · Red = expenses</div></div>
   <div class="card"><h3>Top expense names · ${monthLabel(m)}</h3>${bars(byName, '#7c3aed')}</div>`;
-  $('#dm').onchange = e => { S.dashMonth = e.target.value; viewDash(); };
+  $('#dm').onchange = e => { S.dashMonth = e.target.value; render(); };
 }
 
 /* ================= Reports ================= */
@@ -568,7 +670,7 @@ function viewReports() {
     else if (x.repaid) parts.push(`you repaid ${money(x.repaid)} so far <small class="mut">(add the original "I borrowed" entry to track what's left)</small>`);
     return `<div class="opt"><span class="nm"><b>${esc(x.name)}</b><br><small>${parts.join(' · ')}</small></span></div>`;
   }).join('') || '<p class="mut">No loans recorded. Use the loan types with a Person to track them.</p>'}</div>`;
-  $('#mr').onchange = e => { S.mixRange = +e.target.value; viewReports(); };
+  $('#mr').onchange = e => { S.mixRange = +e.target.value; render(); };
   $('#mixBreak').onclick = openMixedList;
 }
 
@@ -620,9 +722,9 @@ function viewSettings() {
       const { error } = await sb.from('fixed_bills').update({ name: v('.bName'), match_type: v('.bType'), match_expense: v('.bExp'), match_person: v('.bPer'), expected: +v('.bAmt') || 0 }).eq('id', id);
       if (error) return toast(error.message); await loadAll(); toast('Bill saved');
     };
-    $('.bDel', r).onclick = async () => { if (!confirm('Remove this bill?')) return; await sb.from('fixed_bills').delete().eq('id', id); await loadAll(); viewSettings(); };
+    $('.bDel', r).onclick = async () => { if (!confirm('Remove this bill?')) return; await sb.from('fixed_bills').delete().eq('id', id); await loadAll(); render(); };
   });
-  $('#billAdd').onclick = async () => { await sb.from('fixed_bills').insert({ name: 'New bill', match_type: 'Expense', expected: 0, sort: S.bills.length + 1 }); await loadAll(); viewSettings(); };
+  $('#billAdd').onclick = async () => { await sb.from('fixed_bills').insert({ name: 'New bill', match_type: 'Expense', expected: 0, sort: S.bills.length + 1 }); await loadAll(); render(); };
   // brakes
   $('#brkSave').onclick = async () => {
     await sb.from('app_settings').upsert([{ key: 'why_rule', value: { enabled: $('#whyOn').checked, budget: $('#whyB').value, area: $('#whyA').value } }, { key: 'buffer_months', value: +$('#bufM').value || 0 }]);
@@ -635,7 +737,7 @@ function viewSettings() {
       const name = $('.newName', card).value.trim(); if (!name) return;
       const { error } = await sb.from('options').insert({ kind, name, sort: list(kind).length + 1 });
       if (error) return toast(error.message.includes('duplicate') ? 'Already exists' : error.message);
-      await loadAll(); viewSettings();
+      await loadAll(); render();
     };
     card.querySelectorAll('.opt').forEach(row => {
       const id = +row.dataset.id, o = S.opts.find(x => x.id === id), col = COL[kind];
@@ -645,7 +747,7 @@ function viewSettings() {
         if (error) return toast(error.message);
         await sb.from('transactions').update({ [col]: nn.trim() }).eq(col, o.name);
         if (kind === 'budget') await sb.from('budget_targets').update({ category: nn.trim() }).eq('category', o.name);
-        await loadAll(); viewSettings(); toast('Renamed');
+        await loadAll(); render(); toast('Renamed');
       };
       $('.del', row).onclick = async () => {
         const { count } = await sb.from('transactions').select('id', { count: 'exact', head: true }).eq(col, o.name);
@@ -656,20 +758,20 @@ function viewSettings() {
           if (!confirm(`Delete "${o.name}"?`)) return;
           await sb.from('options').delete().eq('id', id);
         }
-        await loadAll(); viewSettings();
+        await loadAll(); render();
       };
       const db = $('.dB', row), da = $('.dA', row);
       if (db) db.onchange = async () => { await sb.from('options').update({ default_budget: db.value || null }).eq('id', id); await loadAll(); toast('Saved'); };
       if (da) da.onchange = async () => { await sb.from('options').update({ default_area: da.value || null }).eq('id', id); await loadAll(); toast('Saved'); };
     });
   });
-  document.querySelectorAll('.tgType').forEach(b => b.onclick = async () => { const t = typeOf(b.dataset.n); await sb.from('tx_types').update({ active: !t.active }).eq('name', t.name); await loadAll(); viewSettings(); });
+  document.querySelectorAll('.tgType').forEach(b => b.onclick = async () => { const t = typeOf(b.dataset.n); await sb.from('tx_types').update({ active: !t.active }).eq('name', t.name); await loadAll(); render(); });
   $('#ntAdd').onclick = async () => {
     const name = $('#ntName').value.trim(); if (!name) return;
     const s = $('#ntSign').value, inc = s === 'income';
     const { error } = await sb.from('tx_types').insert({ name, cash_sign: inc ? 1 : +s, treatment: inc ? 'Income' : name, earned_income: inc, sort: S.types.length + 1 });
     if (error) return toast(error.message);
-    await loadAll(); viewSettings();
+    await loadAll(); render();
   };
   $('#exportBtn').onclick = exportCsv;
   wireSheetCard();
@@ -1040,7 +1142,7 @@ function backupDue() { return daysSince(lastBackup()) >= 30 && daysSince(localSt
 function backupCard() {
   if (!backupDue()) return '';
   const lb = lastBackup();
-  return `<div class="card" id="backupBar" style="border-left:4px solid #2563eb"><b>Monthly backup</b>
+  return `<div class="card" id="backupBar" style="background:#eff6ff"><b>Monthly backup</b>
     <div class="mut" style="font-size:13px">${lb ? `Last backup ${daysSince(lb)} days ago.` : 'You have never backed up.'} One tap — then choose <b>Google Drive</b> (or Gmail) to keep a safe copy.</div>
     <div class="row" style="margin-top:8px"><button class="primary" id="bkNow">Back up now</button><button class="link" id="bkLater">Later</button></div></div>`;
 }
