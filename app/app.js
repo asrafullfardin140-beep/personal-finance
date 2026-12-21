@@ -410,9 +410,11 @@ function monthStrip(b) {
 }
 function viewAdd() {
   const b = budget(ym(today()));
-  $('#main').innerHTML = `${backupCard()}${monthStrip(b)}<h2>Add transaction</h2><div class="card" id="addCard">${formHtml()}<button class="primary" id="saveBtn" style="width:100%;margin-top:16px">Save</button></div>
+  $('#main').innerHTML = `${backupCard()}${monthStrip(b)}
+  <label class="card row sheetQuick" style="margin-bottom:14px;cursor:pointer;align-items:center"><input class="sheetFile" type="file" accept=".csv,text/csv" style="display:none"><span class="grow"><b>Added things in your Google Sheet?</b><br><small class="mut">Upload the Transactions CSV — only new rows are added.</small></span><span class="btnlike primary">⬆ Update</span></label>
+  <h2>Add transaction</h2><div class="card" id="addCard">${formHtml()}<button class="primary" id="saveBtn" style="width:100%;margin-top:16px">Save</button></div>
   <h3>Recent</h3><div class="card" id="recent"></div>`;
-  const get = wireForm($('#addCard')); wireBackup();
+  const get = wireForm($('#addCard')); wireBackup(); wireSheetCard();
   $('#saveBtn').onclick = async () => {
     let row = get(); if (!row) return;
     row = await brakes(row); if (!row) return toast('Not saved');
@@ -576,7 +578,7 @@ const COL = { budget: 'budget', area: 'area', expense: 'expense_name', person: '
 function viewSettings() {
   const total = S.targets.reduce((a, t) => a + +t.pct, 0);
   const rule = S.settings.why_rule || {};
-  $('#main').innerHTML = `<h2>Settings</h2>
+  $('#main').innerHTML = `<h2>Settings</h2>${sheetCard()}
   <div class="card"><h3>Budget targets (% of monthly income)</h3>
     ${S.targets.map(t => `<div class="opt"><span class="nm">${esc(t.category)}</span><input class="pctIn" data-c="${esc(t.category)}" type="number" min="0" max="100" step="1" value="${+t.pct}" style="width:90px"> %</div>`).join('')}
     <div class="row" style="margin-top:10px"><b class="grow" id="pctTotal">Total: ${total}%</b><button class="primary" id="pctSave">Save targets</button></div></div>
@@ -598,7 +600,7 @@ function viewSettings() {
   <div class="card"><h3>Backup</h3>
     <p class="mut" style="margin-top:0">${lastBackup() ? `Last backup: ${fmtDate(lastBackup().slice(0, 10))} (${daysSince(lastBackup())} days ago)` : 'No backup yet.'} Back up once a month and save the file to <b>Google Drive</b>. You'll get a reminder when it's due.</p>
     <div class="row"><button class="primary" id="bkNow2">Back up now</button><label class="row" style="margin:0"><input id="restoreFile" type="file" accept=".json,.txt,application/json,text/plain" style="display:none"><span class="sm" style="border:1px solid var(--line);padding:8px 12px;border-radius:10px;cursor:pointer">Restore from backup…</span></label></div></div>
-  <div class="card"><h3>Spreadsheet</h3><div class="row"><button id="exportBtn">Export CSV</button><label class="row" style="margin:0"><input id="importFile" type="file" accept=".csv" style="display:none"><span class="sm" style="border:1px solid var(--line);padding:8px 12px;border-radius:10px;cursor:pointer">Import CSV…</span></label></div>
+  <div class="card"><h3>Spreadsheet export</h3><div class="row"><button id="exportBtn">Export CSV</button></div>
     <p class="mut" style="font-size:12px">${S.txs.length} transactions stored.</p></div>
   <div class="card"><button id="outBtn" class="danger">Sign out</button></div>`;
 
@@ -670,9 +672,9 @@ function viewSettings() {
     await loadAll(); viewSettings();
   };
   $('#exportBtn').onclick = exportCsv;
+  wireSheetCard();
   $('#bkNow2').onclick = backupNow;
   $('#restoreFile').onchange = e => restoreBackup(e.target.files[0]);
-  $('#importFile').onchange = e => importCsv(e.target.files[0]);
   $('#outBtn').onclick = async () => {
     const n = getQueue().length;
     if (n && !confirm(`${n} offline ${n === 1 ? 'entry has' : 'entries have'} not uploaded yet and will be lost if you sign out. Sign out anyway?`)) return;
@@ -711,40 +713,181 @@ function parseCsv(text) {
   if (c || r.length) { r.push(c); rows.push(r); }
   return rows;
 }
-async function importCsv(file) {
-  if (!file) return;
-  if (S.txs.length && !confirm(`You already have ${S.txs.length} transactions. Importing adds more and may create duplicates. Continue?`)) return;
-  const rows = parseCsv((await file.text()).replace(/^\uFEFF/, ''));
-  const hi = rows.findIndex(r => r[0] === 'Date' && r[1] === 'Amount');
-  if (hi < 0) return toast('Header row (Date, Amount…) not found');
-  const mIdx = Object.fromEntries(MON.map((m, i) => [m, i + 1]));
-  const out = [];
-  for (const r of rows.slice(hi + 1)) {
-    const m = /^(\d+)-([A-Za-z]{3})-(\d{4})$/.exec((r[0] || '').trim()); if (!m) continue;
-    const amount = parseFloat((r[1] || '').replace(/[৳,\s]/g, '')); if (!(amount > 0)) continue;
-    const mo = /^([A-Za-z]{3}) (\d{4})$/.exec((r[8] || '').trim());
-    out.push({
-      tx_date: `${m[3]}-${String(mIdx[m[2]]).padStart(2, '0')}-${m[1].padStart(2, '0')}`, amount,
-      tx_type: r[2].trim(), budget: r[3] || null, area: r[4] || null, expense_name: r[5] || null,
-      description: r[6] || null, person: r[7] || null,
-      month_override: mo ? `${mo[2]}-${String(mIdx[mo[1]]).padStart(2, '0')}-01` : null,
-      source: r[9] || null, review_note: (r[10] || '').slice(0, 600) || null
-    });
-  }
-  if (!out.length) return toast('No transactions found');
-  const known = new Set(S.types.map(t => t.name));
-  const missing = [...new Set(out.map(o => o.tx_type))].filter(n => !known.has(n));
-  if (missing.length) { toast('Unknown types: ' + missing.join(', ')); return; }
-  const need = [];
-  const chk = (kind, col) => [...new Set(out.map(o => o[col]).filter(Boolean))].forEach(n => { if (!list(kind).some(x => x.name === n)) need.push({ kind, name: n }); });
-  chk('budget', 'budget'); chk('area', 'area'); chk('expense', 'expense_name'); chk('person', 'person');
-  if (need.length) await sb.from('options').insert(need);
-  for (let i = 0; i < out.length; i += 200) {
-    const { error } = await sb.from('transactions').insert(out.slice(i, i + 200));
-    if (error) { toast('Import failed: ' + error.message); return; }
-  }
-  await loadAll(); toast(`Imported ${out.length} transactions`); S.listMonth = 'all'; S.view = 'list'; render();
+
+/* ================= Update from sheet ================= */
+const MONTHS3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const sheetNorm = x => String(x ?? '').replace(/\s+/g, ' ').replace(/^ | $/g, '').toLowerCase();
+const pad2 = n => String(n).padStart(2, '0');
+function sheetDate(s) {
+  s = String(s || '').trim(); let m;
+  if ((m = /^(\d{1,2})[-\s]([A-Za-z]{3,})[-\s,]*(\d{4})$/.exec(s))) { const mo = MONTHS3.indexOf(m[2].slice(0, 3).toLowerCase()); if (mo >= 0) return `${m[3]}-${pad2(mo + 1)}-${pad2(m[1])}`; }
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s))) return `${m[3]}-${pad2(m[2])}-${pad2(m[1])}`;
+  return null;
 }
+function sheetMonth(s) {
+  s = String(s || '').trim(); let m;
+  if ((m = /^([A-Za-z]{3,})[\s,-]+(\d{4})$/.exec(s))) { const mo = MONTHS3.indexOf(m[1].slice(0, 3).toLowerCase()); if (mo >= 0) return `${m[2]}-${pad2(mo + 1)}`; }
+  if ((m = /^(\d{4})-(\d{1,2})(-\d{1,2})?$/.exec(s))) return `${m[1]}-${pad2(m[2])}`;
+  return '';
+}
+const sheetKey = r => [r.tx_date, r.amount.toFixed(2), sheetNorm(r.tx_type), sheetNorm(r.budget), sheetNorm(r.area), sheetNorm(r.expense_name), sheetNorm(r.description), sheetNorm(r.person), r.mo].join('|');
+/* reads the Transactions tab export: returns rows (with key + occurrence) and lines that could not be read */
+function parseSheet(text) {
+  const all = parseCsv(text.replace(/^\uFEFF/, ''));
+  const hi = all.findIndex(r => sheetNorm(r[0]) === 'date' && sheetNorm(r[1]) === 'amount');
+  if (hi < 0) return { error: 'This file has no "Date, Amount, …" header row. Download the Transactions tab as CSV.' };
+  const H = all[hi].map(sheetNorm), col = (name, def) => { const i = H.indexOf(name); return i >= 0 ? i : def; };
+  const C = { type: col('transaction type', 2), budget: col('budget category', 3), area: col('area', 4), exp: col('expense name', 5), desc: col('description', 6), person: col('person', 7), mo: col('month override', 8), source: col('source', 9), note: col('review note', 10) };
+  const rows = [], skipped = [], seen = {};
+  all.slice(hi + 1).forEach((r, i) => {
+    const line = hi + 2 + i, cell = k => (r[k] ?? '');
+    const rawDate = String(r[0] || '').trim(), rawAmt = String(r[1] || '').replace(/[৳,\s]/g, '');
+    if (!rawDate && !rawAmt) return;
+    const tx_date = sheetDate(rawDate), amount = parseFloat(rawAmt);
+    if (!tx_date && !rawAmt) return; // month heading like "December 2026"
+    if (!tx_date) return skipped.push({ line, why: `date "${rawDate || 'missing'}" not understood`, r });
+    if (!(amount > 0)) return skipped.push({ line, why: `amount "${r[1] || 'missing'}" not understood`, r });
+    const tx_type = String(cell(C.type)).trim();
+    if (!tx_type) return skipped.push({ line, why: 'transaction type missing', r });
+    const row = { line, tx_date, amount, tx_type, budget: cell(C.budget) || null, area: cell(C.area) || null, expense_name: cell(C.exp) || null,
+      description: cell(C.desc) || null, person: cell(C.person) || null, mo: sheetMonth(cell(C.mo)), source: cell(C.source) || null, review_note: String(cell(C.note)).slice(0, 600) || null };
+    row.key = sheetKey(row); row.occ = seen[row.key] = (seen[row.key] ?? -1) + 1;
+    rows.push(row);
+  });
+  return { rows, skipped };
+}
+/* turn a sheet row into a transaction (same month rule as the first import) */
+function sheetTx(r) {
+  const t = { tx_date: r.tx_date, amount: r.amount, tx_type: r.tx_type, budget: r.budget, area: r.area, expense_name: r.expense_name, description: r.description,
+    person: r.person, month_override: r.mo ? r.mo + '-01' : null, source: r.source, review_note: r.review_note, budget_month: null };
+  if (r.mo && r.mo !== r.tx_date.slice(0, 7)) {
+    const note = `Sheet month: ${MON[+r.mo.slice(5) - 1]} ${r.mo.slice(0, 4)}`;
+    t.review_note = t.review_note ? `${note}. ${t.review_note}` : note; t.month_override = null;
+  }
+  return t;
+}
+async function fetchSheetRows() {
+  let all = [], from = 0;
+  for (;;) {
+    const { data, error } = await sb.from('sheet_rows').select('key,occ,tx_id').range(from, from + 999);
+    if (error) throw error;
+    all = all.concat(data); if (data.length < 1000) break; from += 1000;
+  }
+  return all;
+}
+const sameText = (a, b) => sheetNorm(a) === sheetNorm(b);
+/* compare the uploaded sheet with what the app already has */
+function planSync(rows, recs) {
+  const byId = new Map(S.txs.map(t => [t.id, t]));
+  const done = new Map(recs.map(r => [r.key + '#' + r.occ, r]));
+  const inCsv = new Set(rows.map(r => r.key + '#' + r.occ));
+  const knownTypes = new Set(S.types.map(t => t.name));
+  let fresh = rows.filter(r => !done.has(r.key + '#' + r.occ));
+  const unknown = fresh.filter(r => !knownTypes.has(r.tx_type)); fresh = fresh.filter(r => knownTypes.has(r.tx_type));
+  let gone = recs.filter(r => !inCsv.has(r.key + '#' + r.occ)).map(r => ({ ...r, tx: r.tx_id ? byId.get(r.tx_id) : null }));
+  // changed: a new sheet row that looks like an imported row which disappeared (same date + type, and same amount or same name/description)
+  const changed = [];
+  fresh = fresh.filter(r => {
+    const g = gone.find(g => g.tx && g.tx.tx_date === r.tx_date && sameText(g.tx.tx_type, r.tx_type) &&
+      (Math.abs(+g.tx.amount - r.amount) < 0.005 || (sameText(g.tx.expense_name, r.expense_name) && sameText(g.tx.description, r.description))));
+    if (!g) return true;
+    gone = gone.filter(x => x !== g);
+    const locked = /Rest after split/.test(g.tx.review_note || '');
+    changed.push({ r, g, locked, choice: locked ? 'keep' : 'update' });
+    return false;
+  });
+  // possible duplicates: something you already typed in the app (not from the sheet) with the same date, amount and type
+  const linked = new Set(recs.map(r => r.tx_id).filter(Boolean)), used = new Set();
+  const dups = [];
+  fresh = fresh.filter(r => {
+    const t = S.txs.find(t => !t.pending && !linked.has(t.id) && !used.has(t.id) && t.tx_date === r.tx_date && Math.abs(+t.amount - r.amount) < 0.005 && sameText(t.tx_type, r.tx_type));
+    if (!t) return true;
+    used.add(t.id); dups.push({ r, t, choice: 'skip' }); return false;
+  });
+  // removed from the sheet AND already gone from the app: just forget them quietly
+  const silent = gone.filter(g => !g.tx);
+  return { fresh: fresh.map(r => ({ r, choice: 'add' })), changed, dups, gone: gone.filter(g => g.tx).map(g => ({ g, choice: 'keep' })), silent, unknown: unknown.map(r => ({ r })) };
+}
+const rowLine = r => `<b>${money(r.amount)}</b> · ${fmtDate(r.tx_date)} · ${esc(r.expense_name || r.tx_type)}${r.description ? ' · <span class="mut">' + esc(r.description) + '</span>' : ''}`;
+const txLine = t => t ? `<b>${money(t.amount)}</b> · ${fmtDate(t.tx_date)} · ${esc(t.expense_name || t.tx_type)}${t.description ? ' · <span class="mut">' + esc(t.description) + '</span>' : ''}` : '<span class="mut">(no longer in the app)</span>';
+async function syncFromSheet(file) {
+  if (!file) return;
+  if (!navigator.onLine) return toast('Updating from the sheet needs internet');
+  const res = parseSheet(await file.text());
+  if (res.error) return ask(`<h3>Can't read this file</h3><p>${esc(res.error)}</p>`, [{ label: 'OK', value: 'ok', cls: 'primary' }]);
+  toast('Checking against your data…');
+  let recs; try { recs = await fetchSheetRows(); } catch (e) { return toast(isNetErr(e) ? 'No internet — try again' : e.message); }
+  const P = planSync(res.rows, recs);
+  P.skipped = res.skipped; P.total = res.rows.length; P.already = res.rows.length - P.fresh.length - P.changed.length - P.dups.length - P.unknown.length;
+  showSyncPreview(P);
+}
+function showSyncPreview(P) {
+  delete $('#sheet').dataset.modal;
+  const sec = (title, items, body, note) => items.length ? `<div class="sy-sec"><h4>${title} <span class="pill">${items.length}</span></h4>${note ? `<p class="mut sy-note">${note}</p>` : ''}${body}</div>` : '';
+  const pick = (kind, i, cur, opts) => `<select class="sy-pick" data-k="${kind}" data-i="${i}">${opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const nothing = !P.fresh.length && !P.changed.length && !P.dups.length && !P.gone.length;
+  openSheet(`<h3 style="margin-bottom:4px">Update from sheet</h3>
+    <p class="mut" style="margin-top:0">Your sheet has <b>${P.total}</b> transactions · <b>${P.already}</b> already in the app (left as they are).</p>
+    ${nothing ? '<p class="pos" style="font-weight:600">✓ Everything is already up to date. Nothing to add.</p>' : ''}
+    ${sec('New — will be added', P.fresh, `<label class="row sy-all"><input type="checkbox" id="syAll" checked style="width:auto;min-height:0"> Add all</label>` +
+      '<p class="mut sy-note">Untick anything you don\'t want now — it will show again next time.</p>' + P.fresh.map((x, i) => `<label class="sy-row"><input type="checkbox" class="sy-add" data-i="${i}" checked style="width:auto;min-height:0"><span>${rowLine(x.r)}</span></label>`).join(''))}
+    ${sec('Changed in the sheet', P.changed, P.changed.map((x, i) => `<div class="sy-row col"><div>App: ${txLine(x.g.tx)}</div><div>Sheet: ${rowLine(x.r)}</div>
+      ${x.locked ? '<small class="mut">You broke this one down in the app, so the app version is kept.</small>' : pick('changed', i, x.choice, [['update', 'Use the sheet version'], ['keep', 'Keep the app version']])}</div>`).join(''))}
+    ${sec('Maybe already added in the app', P.dups, P.dups.map((x, i) => `<div class="sy-row col"><div>Sheet: ${rowLine(x.r)}</div><div>App: ${txLine(x.t)}</div>
+      ${pick('dups', i, x.choice, [['skip', 'Same thing — don\'t add again'], ['add', 'Different — add it too']])}</div>`).join(''), 'Same date, amount and type as an entry you typed in the app.')}
+    ${sec('No longer in the sheet', P.gone, P.gone.map((x, i) => `<div class="sy-row col"><div>${txLine(x.g.tx)}</div>
+      ${pick('gone', i, x.choice, [['keep', 'Keep it in the app'], ['delete', 'Delete from the app']])}</div>`).join(''), 'These were imported before but are not in this file (deleted or edited in the sheet).')}
+    ${sec('Unknown transaction type — not added', P.unknown, P.unknown.map(x => `<div class="sy-row"><span>${rowLine(x.r)} · type <b>${esc(x.r.tx_type)}</b></span></div>`).join(''), 'Add these types in Settings → Transaction types, then upload again.')}
+    ${sec('Lines that could not be read', P.skipped, P.skipped.slice(0, 30).map(s => `<div class="sy-row"><span>Line ${s.line}: ${esc(s.why)}</span></div>`).join(''), 'Fix these in the sheet and upload again.')}
+    <div class="row sy-foot"><span class="grow" id="sySum"></span><button id="syCancel">${nothing ? 'Close' : 'Cancel'}</button>${nothing ? '' : '<button class="primary" id="syApply">Apply</button>'}</div>`);
+  const sum = () => {
+    const add = P.fresh.filter(x => x.choice === 'add').length + P.dups.filter(x => x.choice === 'add').length;
+    const upd = P.changed.filter(x => x.choice === 'update' && !x.locked).length, del = P.gone.filter(x => x.choice === 'delete').length;
+    $('#sySum').innerHTML = `Add <b>${add}</b>${upd ? ` · update <b>${upd}</b>` : ''}${del ? ` · delete <b class="neg">${del}</b>` : ''}`;
+  };
+  document.querySelectorAll('.sy-add').forEach(c => c.onchange = () => { P.fresh[+c.dataset.i].choice = c.checked ? 'add' : 'skip'; sum(); });
+  if ($('#syAll')) $('#syAll').onchange = e => { document.querySelectorAll('.sy-add').forEach(c => { c.checked = e.target.checked; P.fresh[+c.dataset.i].choice = c.checked ? 'add' : 'skip'; }); sum(); };
+  document.querySelectorAll('.sy-pick').forEach(s => s.onchange = () => { P[s.dataset.k][+s.dataset.i].choice = s.value; sum(); });
+  $('#syCancel').onclick = closeSheet;
+  if ($('#syApply')) $('#syApply').onclick = () => applySync(P);
+  if (!nothing) sum();
+}
+async function applySync(P) {
+  const del = P.gone.filter(x => x.choice === 'delete');
+  if (del.length && !confirm(`Delete ${del.length} ${del.length === 1 ? 'entry' : 'entries'} from the app? This cannot be undone.`)) return;
+  const btn = $('#syApply'); btn.disabled = true; btn.textContent = 'Updating…';
+  const add = [], link = [], update = [], remove = [], forget = [];
+  const addRow = r => add.push({ key: r.key, occ: r.occ, tx: { id: newId(), ...sheetTx(r) } });
+  P.fresh.forEach(x => { if (x.choice === 'add') addRow(x.r); }); // unticked rows are left out and show again next time
+  P.silent.forEach(g => forget.push({ key: g.key, occ: g.occ }));
+  P.dups.forEach(x => x.choice === 'add' ? addRow(x.r) : link.push({ key: x.r.key, occ: x.r.occ, tx_id: x.t.id }));
+  P.changed.forEach(x => {
+    if (x.choice === 'update' && !x.locked) { const t = sheetTx(x.r); update.push({ tx_id: x.g.tx_id, tx: t, old_key: x.g.key, old_occ: x.g.occ, key: x.r.key, occ: x.r.occ }); }
+    else { link.push({ key: x.r.key, occ: x.r.occ, tx_id: x.g.tx_id || '' }); forget.push({ key: x.g.key, occ: x.g.occ }); }
+  });
+  P.gone.forEach(x => x.choice === 'delete' && x.g.tx ? remove.push({ key: x.g.key, occ: x.g.occ, tx_id: x.g.tx_id }) : forget.push({ key: x.g.key, occ: x.g.occ }));
+  // new categories / people used in the sheet
+  const need = [];
+  for (const a of add.concat(update)) for (const [kind, col] of [['budget', 'budget'], ['area', 'area'], ['expense', 'expense_name'], ['person', 'person']]) {
+    const v = a.tx[col]; if (v && !list(kind).some(o => o.name === v) && !need.some(n => n.kind === kind && n.name === v)) need.push({ kind, name: v });
+  }
+  if (need.length) { const { error } = await sb.from('options').upsert(need, { onConflict: 'kind,name', ignoreDuplicates: true }); if (error) { btn.disabled = false; btn.textContent = 'Apply'; return toast(error.message); } }
+  const { data, error } = await sb.rpc('sheet_apply', { p: { add, link, update, delete: remove, forget } });
+  if (error) { btn.disabled = false; btn.textContent = 'Apply'; return toast(isNetErr(error) ? 'No internet — nothing was changed. Try again.' : 'Nothing was changed: ' + error.message); }
+  const at = new Date().toISOString(); S.settings.last_sheet_sync = at; sb.from('app_settings').upsert({ key: 'last_sheet_sync', value: at }).then(() => {});
+  closeSheet(); await loadAll();
+  toast(`Updated ✓ ${data.added} added${data.updated ? `, ${data.updated} updated` : ''}${data.deleted ? `, ${data.deleted} deleted` : ''}`);
+  S.listMonth = 'all'; render();
+}
+
+function sheetCard() {
+  const at = S.settings.last_sheet_sync;
+  return `<div class="card sheetCard"><h3 style="margin:0 0 4px">Update from your Google Sheet</h3>
+    <p class="mut" style="margin:0 0 10px;font-size:13px">In Google Sheets open the <b>Transactions</b> tab → <b>File → Download → CSV</b>, then pick that file here. Only new rows are added — nothing you already have is changed without asking.${at ? `<br>Last update: ${fmtDate(String(at).slice(0, 10))}` : ''}</p>
+    <label style="margin:0;display:block"><input class="sheetFile" type="file" accept=".csv,text/csv" style="display:none"><span class="btnlike primary">⬆ Upload sheet CSV</span></label></div>`;
+}
+function wireSheetCard() { document.querySelectorAll('.sheetFile').forEach(f => f.onchange = e => { syncFromSheet(e.target.files[0]); e.target.value = ''; }); }
 
 /* ================= A: break down "Mixed expenses" ================= */
 const MIXED = 'Mixed expenses';
