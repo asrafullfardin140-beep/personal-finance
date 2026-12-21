@@ -787,16 +787,19 @@ function planSync(rows, recs) {
   const unknown = fresh.filter(r => !knownTypes.has(r.tx_type)); fresh = fresh.filter(r => knownTypes.has(r.tx_type));
   let gone = recs.filter(r => !inCsv.has(r.key + '#' + r.occ)).map(r => ({ ...r, tx: r.tx_id ? byId.get(r.tx_id) : null }));
   // changed: a new sheet row that looks like an imported row which disappeared (same date + type, and same amount or same name/description)
-  const changed = [];
-  fresh = fresh.filter(r => {
-    const g = gone.find(g => g.tx && g.tx.tx_date === r.tx_date && sameText(g.tx.tx_type, r.tx_type) &&
-      (Math.abs(+g.tx.amount - r.amount) < 0.005 || (sameText(g.tx.expense_name, r.expense_name) && sameText(g.tx.description, r.description))));
+  const changed = [], days = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5, sameAmt = (a, b) => Math.abs(+a - b) < 0.005;
+  const pair = test => { fresh = fresh.filter(r => {
+    const g = gone.find(g => g.tx && sameText(g.tx.tx_type, r.tx_type) && test(g.tx, r));
     if (!g) return true;
     gone = gone.filter(x => x !== g);
     const locked = /Rest after split/.test(g.tx.review_note || '');
     changed.push({ r, g, locked, choice: locked ? 'keep' : 'update' });
     return false;
-  });
+  }); };
+  // 1) same date, and same amount or same name + description
+  pair((t, r) => t.tx_date === r.tx_date && (sameAmt(t.amount, r.amount) || (sameText(t.expense_name, r.expense_name) && sameText(t.description, r.description))));
+  // 2) looser: date fixed (same amount within 40 days), or amount + description changed (same date and name)
+  pair((t, r) => (sameAmt(t.amount, r.amount) && days(t.tx_date, r.tx_date) <= 40) || (t.tx_date === r.tx_date && sameText(t.expense_name, r.expense_name)));
   // possible duplicates: something you already typed in the app (not from the sheet) with the same date, amount and type
   const linked = new Set(recs.map(r => r.tx_id).filter(Boolean)), used = new Set();
   const dups = [];
@@ -814,6 +817,7 @@ const txLine = t => t ? `<b>${money(t.amount)}</b> · ${fmtDate(t.tx_date)} · $
 async function syncFromSheet(file) {
   if (!file) return;
   if (!navigator.onLine) return toast('Updating from the sheet needs internet');
+  try { await flushQueue(); } catch (e) { /* upload waiting entries first so they are seen as already added */ }
   const res = parseSheet(await file.text());
   if (res.error) return ask(`<h3>Can't read this file</h3><p>${esc(res.error)}</p>`, [{ label: 'OK', value: 'ok', cls: 'primary' }]);
   toast('Checking against your data…');
@@ -833,7 +837,7 @@ function showSyncPreview(P) {
     ${sec('New — will be added', P.fresh, `<label class="row sy-all"><input type="checkbox" id="syAll" checked style="width:auto;min-height:0"> Add all</label>` +
       '<p class="mut sy-note">Untick anything you don\'t want now — it will show again next time.</p>' + P.fresh.map((x, i) => `<label class="sy-row"><input type="checkbox" class="sy-add" data-i="${i}" checked style="width:auto;min-height:0"><span>${rowLine(x.r)}</span></label>`).join(''))}
     ${sec('Changed in the sheet', P.changed, P.changed.map((x, i) => `<div class="sy-row col"><div>App: ${txLine(x.g.tx)}</div><div>Sheet: ${rowLine(x.r)}</div>
-      ${x.locked ? '<small class="mut">You broke this one down in the app, so the app version is kept.</small>' : pick('changed', i, x.choice, [['update', 'Use the sheet version'], ['keep', 'Keep the app version']])}</div>`).join(''))}
+      ${x.locked ? '<small class="mut">You broke this one down in the app, so the app version is kept.</small>' : pick('changed', i, x.choice, [['update', 'Use the sheet version'], ['keep', 'Keep the app version'], ['both', 'Different things — keep app one, add sheet one']])}</div>`).join(''))}
     ${sec('Maybe already added in the app', P.dups, P.dups.map((x, i) => `<div class="sy-row col"><div>Sheet: ${rowLine(x.r)}</div><div>App: ${txLine(x.t)}</div>
       ${pick('dups', i, x.choice, [['skip', 'Same thing — don\'t add again'], ['add', 'Different — add it too']])}</div>`).join(''), 'Same date, amount and type as an entry you typed in the app.')}
     ${sec('No longer in the sheet', P.gone, P.gone.map((x, i) => `<div class="sy-row col"><div>${txLine(x.g.tx)}</div>
@@ -842,9 +846,10 @@ function showSyncPreview(P) {
     ${sec('Lines that could not be read', P.skipped, P.skipped.slice(0, 30).map(s => `<div class="sy-row"><span>Line ${s.line}: ${esc(s.why)}</span></div>`).join(''), 'Fix these in the sheet and upload again.')}
     <div class="row sy-foot"><span class="grow" id="sySum"></span><button id="syCancel">${nothing ? 'Close' : 'Cancel'}</button>${nothing ? '' : '<button class="primary" id="syApply">Apply</button>'}</div>`);
   const sum = () => {
-    const add = P.fresh.filter(x => x.choice === 'add').length + P.dups.filter(x => x.choice === 'add').length;
+    const add = P.fresh.filter(x => x.choice === 'add').length + P.dups.filter(x => x.choice === 'add').length + P.changed.filter(x => x.choice === 'both').length;
     const upd = P.changed.filter(x => x.choice === 'update' && !x.locked).length, del = P.gone.filter(x => x.choice === 'delete').length;
-    $('#sySum').innerHTML = `Add <b>${add}</b>${upd ? ` · update <b>${upd}</b>` : ''}${del ? ` · delete <b class="neg">${del}</b>` : ''}`;
+    const warn = P.fresh.some(x => x.choice === 'add') && P.gone.some(x => x.choice === 'keep');
+    $('#sySum').innerHTML = `Add <b>${add}</b>${upd ? ` · update <b>${upd}</b>` : ''}${del ? ` · delete <b class="neg">${del}</b>` : ''}${warn ? '<br><small class="mut">Edited a row in the sheet? Choose “Delete” for its old version above.</small>' : ''}`;
   };
   document.querySelectorAll('.sy-add').forEach(c => c.onchange = () => { P.fresh[+c.dataset.i].choice = c.checked ? 'add' : 'skip'; sum(); });
   if ($('#syAll')) $('#syAll').onchange = e => { document.querySelectorAll('.sy-add').forEach(c => { c.checked = e.target.checked; P.fresh[+c.dataset.i].choice = c.checked ? 'add' : 'skip'; }); sum(); };
@@ -863,7 +868,8 @@ async function applySync(P) {
   P.silent.forEach(g => forget.push({ key: g.key, occ: g.occ }));
   P.dups.forEach(x => x.choice === 'add' ? addRow(x.r) : link.push({ key: x.r.key, occ: x.r.occ, tx_id: x.t.id }));
   P.changed.forEach(x => {
-    if (x.choice === 'update' && !x.locked) { const t = sheetTx(x.r); update.push({ tx_id: x.g.tx_id, tx: t, old_key: x.g.key, old_occ: x.g.occ, key: x.r.key, occ: x.r.occ }); }
+    if (x.choice === 'both') { addRow(x.r); forget.push({ key: x.g.key, occ: x.g.occ }); }
+    else if (x.choice === 'update' && !x.locked) { const t = sheetTx(x.r); update.push({ tx_id: x.g.tx_id, tx: t, old_key: x.g.key, old_occ: x.g.occ, key: x.r.key, occ: x.r.occ }); }
     else { link.push({ key: x.r.key, occ: x.r.occ, tx_id: x.g.tx_id || '' }); forget.push({ key: x.g.key, occ: x.g.occ }); }
   });
   P.gone.forEach(x => x.choice === 'delete' && x.g.tx ? remove.push({ key: x.g.key, occ: x.g.occ, tx_id: x.g.tx_id }) : forget.push({ key: x.g.key, occ: x.g.occ }));
