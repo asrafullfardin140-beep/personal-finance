@@ -2,7 +2,7 @@ const SUPABASE_URL = 'https://bhmrawvthetzcajnsgmo.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_kIavz3iqbiWm5ULa_S-zOA_I6q08NzU';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-const S = { types: [], opts: [], txs: [], targets: [], bills: [], settings: {}, view: 'home', addKind: 'spent', listMonth: 'all', dashMonth: null, q: '', fType: '', signup: false, mixRange: 3 };
+const S = { types: [], opts: [], txs: [], targets: [], bills: [], settings: {}, view: 'home', addKind: 'spent', listMonth: 'all', dashPeriod: null, q: '', fType: '', signup: false, mixRange: 3 };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (n < 0 ? '−' : '') + '৳' + Math.abs(Math.round(Number(n || 0))).toLocaleString('en-IN');
@@ -268,14 +268,14 @@ const ICON = {
   gear: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
   phone: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>'
 };
-const NAV_OF = { home: 'home', add: 'add', list: 'list', more: 'more', dash: 'more', reports: 'more', settings: 'more' };
+const NAV_OF = { home: 'home', add: 'add', list: 'list', more: 'more', dash: 'dash', reports: 'more', settings: 'more' };
 function go(v) { S.view = v; render(); window.scrollTo(0, 0); }
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dataset.view));
 function render() {
   document.querySelectorAll('#nav button').forEach(b => { const on = b.dataset.view === NAV_OF[S.view]; b.classList.toggle('active', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
   ({ home: viewHome, add: viewAdd, list: viewList, more: viewMore, dash: viewDash, reports: viewReports, settings: viewSettings })[S.view]();
   const m = $('#main');
-  if (['dash', 'reports', 'settings'].includes(S.view)) m.insertAdjacentHTML('afterbegin', `<button class="back" data-go="more">${ICON.back}More</button>`);
+  if (['reports', 'settings'].includes(S.view)) m.insertAdjacentHTML('afterbegin', `<button class="back" data-go="more">${ICON.back}More</button>`);
   if (['home', 'more', 'settings'].includes(S.view)) {
     const html = installCard(S.view === 'settings');
     if (html && !$('#installBar')) m.insertAdjacentHTML('beforeend', html);
@@ -511,7 +511,6 @@ function viewMore() {
   const lb = lastBackup(), ls = S.settings.last_sheet_sync;
   const item = (v, icon, title, sub) => `<button class="mi" data-go="${v}">${icon}<span class="grow"><b>${title}</b><small>${sub}</small></span>${ICON.chev}</button>`;
   $('#main').innerHTML = `<h2>More</h2><div class="card menu">
-    ${item('dash', ICON.chart, 'Budget details', 'Every category, fixed bills, emergency buffer')}
     ${item('reports', ICON.report, 'Reports', 'Month by month, and what is inside Mixed expenses')}
     <label class="mi"><input class="sheetFile" type="file" accept=".csv,text/csv" hidden>${ICON.upload}<span class="grow"><b>Update from Google Sheet</b><small>${ls ? `Last updated ${fmtDate(String(ls).slice(0, 10))}` : 'Upload the Transactions CSV — only new rows are added'}</small></span>${ICON.chev}</label>
     <button class="mi" id="bkMenu">${ICON.shield}<span class="grow"><b>Back up now</b><small>${lb ? `Last backup ${fmtDate(String(lb).slice(0, 10))}` : 'Never backed up yet'}</small></span>${ICON.chev}</button>
@@ -575,54 +574,118 @@ function viewList() {
   <div id="rows"></div>`;
   const draw = () => {
     const q = S.q.toLowerCase();
-    const rows = S.txs.filter(t => (S.listMonth === 'all' || txMonth(t) === S.listMonth) && (!S.fType || t.tx_type === S.fType) &&
+    const rows = S.txs.filter(t => (S.listMonth === 'all' || txMonth(t) === S.listMonth) && (!S.listFrom || S.listMonth !== 'all' || txMonth(t) >= S.listFrom) && (!S.fName || (t.expense_name || 'Unspecified') === S.fName) && (!S.fType || t.tx_type === S.fType) &&
       (!q || [t.description, t.expense_name, t.person, t.tx_type, t.budget, t.area].some(x => (x || '').toLowerCase().includes(q))));
     const sum = rows.reduce((a, t) => a + Number(t.cash_effect), 0);
     const days = []; let cur = null;
     for (const t of rows.slice(0, 300)) { if (!cur || cur.d !== t.tx_date) days.push(cur = { d: t.tx_date, rows: [], net: 0 }); cur.rows.push(t); cur.net += Number(t.cash_effect) || 0; }
-    $('#rows').innerHTML = `<p class="mut count">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} · net ${money(sum)}</p>` +
+    $('#rows').innerHTML = `<p class="mut count">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} · net ${money(sum)}</p>${S.fName || (S.listFrom && S.listMonth === 'all') ? `<p class="lfilter"><span>Only <b>${esc(S.fName || 'all')}</b>${S.listFrom && S.listMonth === 'all' ? ` since ${monthLabel(S.listFrom)}` : ''}</span><button class="link" id="lAll">Show everything</button></p>` : ''}` +
       (days.length ? `<div class="card daylist">${days.map(g => `<section class="day"><h3 class="day-h"><span>${dayLabel(g.d)}</span><span>${g.rows.length > 1 && g.net ? money(g.net) : ''}</span></h3>${g.rows.map(t => txRow(t)).join('')}</section>`).join('')}</div>` : '<p class="card mut">Nothing matches. Try another word or "All months".</p>') +
       (rows.length > 300 ? '<p class="mut">Showing the newest 300 — pick a month to see the rest.</p>' : '');
     bindRows($('#rows'));
+    if ($('#lAll')) $('#lAll').onclick = () => { S.listFrom = null; S.fName = null; draw(); };
   };
-  $('#lm').onchange = e => { S.listMonth = e.target.value; draw(); };
+  $('#lm').onchange = e => { S.listMonth = e.target.value; S.listFrom = null; draw(); };
   $('#lt').onchange = e => { S.fType = e.target.value; draw(); };
   $('#lq').oninput = e => { S.q = e.target.value; draw(); };
   draw();
 }
 
 /* ================= Dashboard ================= */
-const bars = (obj, color) => { const e = Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, 12); const mx = e[0]?.[1] || 1; return e.map(([k, v]) => `<div class="bar"><span class="n" title="${esc(k)}">${esc(k)}</span><span class="b"><i style="width:${v / mx * 100}%;background:${color}"></i></span><span class="v">${money(v)}</span></div>`).join('') || '<div class="t2">No data</div>'; };
+/* where the money goes, plan vs you, and where to stop — for a chosen period */
+const CAT_COL = { Needs: '#2563eb', Wants: '#ea580c', Sadakah: '#0d9488', Saving: '#16a34a', Investment: '#7c3aed' };
+const UNKNOWN_COL = '#94a3b8', AREA_COL = ['#0f172a', '#475569', '#94a3b8', '#cbd5e1', '#e2e8f0'];
+const PERIODS = [['month', 'This month'], ['3m', '3 months'], ['year', 'This year'], ['all', 'All']];
+const PERIOD_PHRASE = { month: 'this month', '3m': 'in the last 3 months', year: 'this year', all: 'in total' };
+const isVague = n => !n || /^(unspecified|others?)$/i.test(n);
+function periodMonths(p) {
+  const cur = ym(today());
+  if (p === 'month') return [cur];
+  if (p === '3m') return [addMonths(cur, -2), addMonths(cur, -1), cur];
+  const all = months().filter(m => m <= cur).reverse();
+  return p === 'year' ? all.filter(m => m.slice(0, 4) === cur.slice(0, 4)) : all;
+}
+function dashData(p) {
+  const ms = periodMonths(p), inP = new Set(ms), B = ms.map(budget);
+  const base = B.reduce((a, b) => a + b.base, 0);
+  const cats = S.targets.map(t => {
+    const act = B.reduce((a, b) => a + (b.cats.find(c => c.cat === t.category)?.act || 0), 0);
+    return { cat: t.category, pct: +t.pct, act, goal: base * t.pct / 100, share: base > 0 ? act / base * 100 : 0, save: SAVE.includes(t.category) };
+  });
+  const exp = S.txs.filter(t => t.tx_type === 'Expense' && inP.has(txMonth(t)));
+  const total = exp.reduce((a, t) => a + +t.amount, 0);
+  const by = (key, rows) => { const o = {}; for (const t of rows) { const k = key(t); (o[k] = o[k] || { k, s: 0, n: 0, b: {} }); o[k].s += +t.amount; o[k].n++; o[k].b[t.budget || ''] = (o[k].b[t.budget || ''] || 0) + +t.amount; } return Object.values(o).sort((a, b) => b.s - a.s); };
+  const names = by(t => t.expense_name || 'Unspecified', exp);
+  const stop = by(t => t.expense_name, exp.filter(t => t.budget === 'Wants' && t.expense_name !== MIXED && !isVague(t.expense_name))).slice(0, 4);
+  const areas = by(t => t.area || 'Not set', exp);
+  return { ms, base, cats, total, names, stop, areas };
+}
+function dashAlert(p, d) {
+  const cur = ym(today()), icon = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${k === 'bad' ? '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/>' : k === 'good' ? '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>' : '<circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/>'}</svg>`;
+  const card = (k, head, sub, extra = '') => `<section class="d-alert ${k}" role="status">${icon(k)}<div><p class="d-alert-h">${head}</p><p class="d-alert-s">${sub}</p>${extra}</div></section>`;
+  if (d.base <= 0) return card('info', p === 'month' ? `No income is paying for ${monthLabel(cur)} yet` : 'No income is set for this period',
+    p === 'month' ? 'Without it there is no plan to compare against. Your spending is still shown below.' : 'Pick a longer period, or add the income you received.',
+    p === 'month' ? '<button class="sm" id="dAddIncome">Add income</button>' : '');
+  const over = d.cats.filter(c => !c.save && c.act > c.goal + 1).sort((a, b) => (b.act - b.goal) - (a.act - a.goal))[0];
+  if (over) return card('bad', `${esc(over.cat)} took ${Math.round(over.share)}% of your income`, `Your plan is ${over.pct}%. That's ${money(over.act - over.goal)} more than planned ${PERIOD_PHRASE[p]}.`);
+  const spend = d.cats.filter(c => !c.save).map(c => `${esc(c.cat)} ${Math.round(c.share)}%`).join(' · ');
+  return card('good', 'Your spending is within your plan', `${spend} of your income ${PERIOD_PHRASE[p]}.`);
+}
 function viewDash() {
-  const ms = months();
-  if (!S.dashMonth) S.dashMonth = ym(today());
-  const m = S.dashMonth, b = budget(m), buf = bufferStatus();
-  const byName = {};
-  b.rows.filter(t => t.tx_type === 'Expense').forEach(t => byName[t.expense_name || 'Unspecified'] = (byName[t.expense_name || 'Unspecified'] || 0) + +t.amount);
-  const last = ms.filter(x => x <= ym(today())).slice(0, 12).reverse();
-  const trend = last.map(x => { const r = S.txs.filter(t => txMonth(t) === x); return [x, r.filter(t => isEarned(t.tx_type)).reduce((a, t) => a + +t.amount, 0), r.filter(t => t.tx_type === 'Expense').reduce((a, t) => a + +t.amount, 0)]; });
-  const mx = Math.max(1, ...trend.flatMap(x => [x[1], x[2]]));
+  const p = S.dashPeriod || (S.dashPeriod = 'year'), d = dashData(p), cur = ym(today());
+  const range = d.ms.length > 1 ? `${monthLabel(d.ms[0])} – ${monthLabel(d.ms[d.ms.length - 1])}` : monthLabel(d.ms[0]);
+  // plan vs you: scale so the biggest share or plan fits
+  const scale = Math.max(50, ...d.cats.map(c => Math.max(c.share, c.pct))) * 1.08;
+  const plan = d.base > 0 ? `<section class="card"><div class="d-head"><h3>Plan vs you</h3><span class="mut">share of income · line = your plan</span></div>
+    ${d.cats.map(c => { const bad = c.save ? c.act < c.goal - 1 : c.act > c.goal + 1;
+      return `<div class="d-meter"><div class="row"><span class="grow">${esc(c.cat)}</span><b class="${bad && !c.save ? 'neg' : ''}">${Math.round(c.share)}%</b><span class="mut d-plan">plan ${c.pct}%</span></div>
+      <div class="d-track"><i style="width:${Math.min(100, c.share / scale * 100)}%;background:${CAT_COL[c.cat] || UNKNOWN_COL}"></i><span class="d-mark" style="left:${c.pct / scale * 100}%"></span></div>
+      <small class="mut">${money(c.act)} of ${money(c.goal)} planned${c.save ? (c.act >= c.goal ? ' · goal reached' : ` · ${money(c.goal - c.act)} short`) : bad ? ` · <span class="neg">${money(c.act - c.goal)} over</span>` : ` · ${money(c.goal - c.act)} left`}</small></div>`; }).join('')}</section>` : '';
+  // where the money went
+  const top = d.names.slice(0, 7), rest = d.names.slice(7), mx = top[0]?.s || 1;
+  const colorOf = g => g.k === MIXED || isVague(g.k) ? UNKNOWN_COL : CAT_COL[Object.entries(g.b).sort((a, b) => b[1] - a[1])[0][0]] || UNKNOWN_COL;
+  const went = `<section class="card"><div class="d-head"><h3>Where your money went</h3><span class="mut">${money(d.total)} spent</span></div>
+    ${top.length ? top.map(g => `<button type="button" class="d-bar" data-q="${esc(g.k)}"><span class="d-n">${esc(g.k)}</span><span class="d-b"><i style="width:${Math.max(1, g.s / mx * 100)}%;background:${colorOf(g)}"></i></span><span class="d-v">${money(g.s)}</span></button>
+      ${g.k === MIXED && d.total ? `<div class="d-unknown"><span class="tag due">${Math.round(g.s / d.total * 100)}% unknown</span><span>no category yet</span><button class="link" id="dMix">Break it down</button></div>` : ''}`).join('')
+      + (rest.length ? `<div class="d-bar d-other"><span class="d-n">${rest.length} others</span><span class="d-b"><i style="width:${Math.max(1, rest.reduce((a, g) => a + g.s, 0) / mx * 100)}%;background:var(--line)"></i></span><span class="d-v">${money(rest.reduce((a, g) => a + g.s, 0))}</span></div>` : '')
+      + `<div class="d-legend">${['Needs', 'Wants', 'Sadakah'].map(k => `<span><i style="background:${CAT_COL[k]}"></i>${k}</span>`).join('')}<span><i style="background:${UNKNOWN_COL}"></i>Unknown</span></div><p class="mut d-hint">Tap a row to see those entries.</p>`
+      : '<p class="mut">No spending recorded in this period.</p>'}</section>`;
+  // where to stop
+  const stop = `<section class="card"><div class="d-head"><h3>Where to stop</h3><span class="mut">your biggest Wants</span></div>
+    ${d.stop.length ? d.stop.map(g => `<div class="d-stop"><span class="grow"><b>${esc(g.k)}</b><small class="mut">${g.n} ${g.n === 1 ? 'time' : 'times'}${g.n > 1 ? ` · about ${money(g.s / g.n)} each` : ''} · ${money(g.s)}</small></span><span class="d-save">Cut half<b>save ${money(g.s / 2)}</b></span></div>`).join('')
+      : '<p class="mut">No Wants spending in this period.</p>'}</section>`;
+  // wants each month, against that month's own limit
+  const wm = p === 'month' ? Array.from({ length: 6 }, (_, i) => addMonths(cur, i - 5)) : d.ms.slice(-12);
+  const W = wm.map(m => { const b = budget(m); return { m, act: b.wants?.act || 0, goal: b.wants?.goal || 0 }; });
+  const wmx = Math.max(1, ...W.map(w => Math.max(w.act, w.goal)));
+  const judged = W.filter(w => w.goal > 0), overN = judged.filter(w => w.act > w.goal).length;
+  const worst = [...W].sort((a, b) => b.act - a.act).filter(w => w.act > 0).slice(0, 2);
+  const wants = `<section class="card"><div class="d-head"><h3>Wants each month</h3><span class="mut">dash = that month's limit</span></div>
+    <div class="d-cols" role="img" aria-label="Wants spending per month: ${W.map(w => `${monthLabel(w.m)} ${money(w.act)}${w.goal ? ` of ${money(w.goal)} limit` : ''}`).join(', ')}">
+    ${W.map(w => `<div class="d-col" title="${monthLabel(w.m)}: ${money(w.act)}${w.goal ? ` of ${money(w.goal)}` : ' · no income set'}"><div class="d-colbox">${w.goal ? `<span class="d-lim" style="bottom:${w.goal / wmx * 100}%"></span>` : ''}<i class="${w.goal && w.act > w.goal ? 'over' : ''}" style="height:${w.act ? Math.max(2, w.act / wmx * 100) : 0}%"></i></div><span>${MON[+w.m.slice(5) - 1].slice(0, W.length > 8 ? 1 : 3)}</span></div>`).join('')}</div>
+    <p class="mut d-hint">${judged.length ? `Over the limit in <b class="${overN ? 'neg' : ''}">${overN} of ${judged.length}</b> months` : 'No limits set for these months'}${worst.length ? ` · most: ${worst.map(w => `${MON[+w.m.slice(5) - 1]} ${money(w.act)}`).join(', ')}` : ''}</p></section>`;
+  // family vs personal
+  const areas = d.areas.slice(0, 4).concat(d.areas.length > 4 ? [{ k: 'Other', s: d.areas.slice(4).reduce((a, g) => a + g.s, 0) }] : []);
+  const split = d.total ? `<section class="card"><div class="d-head"><h3>Family vs personal</h3><span class="mut">who the spending was for</span></div>
+    <div class="d-split" role="img" aria-label="${areas.map(a => `${esc(a.k)} ${Math.round(a.s / d.total * 100)}%`).join(', ')}">${areas.map((a, i) => `<i style="flex:${a.s};background:${AREA_COL[i]}"></i>`).join('')}</div>
+    <div class="d-legend col">${areas.map((a, i) => `<span><i style="background:${AREA_COL[i]}"></i><span class="grow">${esc(a.k)}</span><b>${money(a.s)}</b><small class="mut">${Math.round(a.s / d.total * 100)}%</small></span>`).join('')}</div></section>` : '';
+  // this month's bills + emergency buffer (was "Budget details")
+  const b = budget(cur), buf = bufferStatus();
   const billsExp = b.bills.reduce((a, x) => a + +x.expected, 0), billsPaid = b.bills.reduce((a, x) => a + Math.min(x.paid, +x.expected), 0);
-  $('#main').innerHTML = `<div class="row" style="margin-bottom:12px"><h2 class="grow" style="margin:0">Dashboard</h2>
-  <select id="dm" style="width:auto">${ms.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select></div>
-  <div class="stats">
-    <div class="stat"><small>Budget income for ${monthLabel(m)}</small><b>${money(b.base)}</b><small>received in ${monthLabel(addMonths(m, -1))} (or set to this month)</small></div>
-    <div class="stat"><small>Spent (Needs + Wants + Sadakah)</small><b class="neg">${money(b.spent)}</b></div>
-    <div class="stat"><small>Bills still due</small><b>${money(b.unpaid)}</b></div>
-    <div class="stat"><small>Safe to spend</small><b class="${b.safe < 0 ? 'neg' : 'pos'}">${money(b.safe)}</b><small>after bills & saving goals</small></div>
-    ${b.wants ? `<div class="stat"><small>Wants left${b.daysLeft ? ` · ${b.daysLeft} days` : ''}</small><b class="${b.wants.left < 0 ? 'neg' : ''}">${money(b.wants.left)}</b>${b.daysLeft && b.wants.left > 0 ? `<small>${money(b.wants.left / b.daysLeft)} per day</small>` : ''}</div>` : ''}
-  </div>
-  <div class="card"><h3>Budget · ${monthLabel(m)}</h3>${b.base <= 0 ? `<p class="mut">No income is funding ${monthLabel(m)} yet, so goals are ৳0. Add income and set its budget month to ${monthLabel(m)}.</p>` : ''}${b.cats.map(catBar).join('')}</div>
-  <div class="card"><div class="row"><h3 class="grow">Fixed bills · ${monthLabel(m)}</h3><small>${money(billsPaid)} of ${money(billsExp)} paid</small></div>
-    ${b.bills.map(x => `<div class="bill"><span class="dot ${x.status}"></span><span class="grow">${esc(x.name)}</span><small class="mut">${x.paid ? money(x.paid) + ' / ' : ''}${money(x.expected)}</small><span class="tag ${x.status}">${x.status === 'paid' ? 'Paid' : x.status === 'part' ? 'Part' : 'Due'}</span></div>`).join('') || '<p class="mut">Add your fixed bills in Settings.</p>'}</div>
-  <div class="card"><h3>Emergency buffer · ${buf.months} months of bills</h3>
-    <div class="row"><b class="grow">${money(buf.saved)} saved</b><small>goal ${money(buf.target)}</small></div>
+  const bills = `<section class="card"><div class="d-head"><h3>Fixed bills · ${monthLabel(cur)}</h3><span class="mut">${money(billsPaid)} of ${money(billsExp)} paid</span></div>
+    ${b.bills.map(x => `<div class="bill"><span class="dot ${x.status}"></span><span class="grow">${esc(x.name)}</span><small class="mut">${x.paid ? money(x.paid) + ' / ' : ''}${money(x.expected)}</small><span class="tag ${x.status}">${x.status === 'paid' ? 'Paid' : x.status === 'part' ? 'Part' : 'Due'}</span></div>`).join('') || '<p class="mut">Add your fixed bills in Settings.</p>'}</section>`;
+  const buffer = `<section class="card"><div class="d-head"><h3>Emergency buffer</h3><span class="mut">${buf.months} months of bills</span></div>
+    <div class="row"><b class="grow">${money(buf.saved)} saved</b><small class="mut">goal ${money(buf.target)}</small></div>
     <div class="track"><i style="width:${Math.min(100, buf.target ? buf.saved / buf.target * 100 : 0)}%;background:${buf.saved >= buf.target ? '#16a34a' : '#2563eb'}"></i></div>
-    <small class="mut">${buf.saved >= buf.target ? 'Buffer complete ✓ — extra savings can go to investment.' : `${money(buf.target - buf.saved)} to go.`} Investments recorded: ${money(buf.invested)}</small></div>
-  <div class="card"><h3>Income vs expense · last 12 months</h3><div class="trend">${trend.map(([x, i, e]) => `<div class="pair"><i style="height:${i / mx * 100}%;background:#16a34a"></i><i style="height:${e / mx * 100}%;background:#dc2626"></i><span>${MON[+x.slice(5) - 1]}</span></div>`).join('')}</div>
-  <div class="mut" style="font-size:12px">Green = income received · Red = expenses</div></div>
-  <div class="card"><h3>Top expense names · ${monthLabel(m)}</h3>${bars(byName, '#7c3aed')}</div>`;
-  $('#dm').onchange = e => { S.dashMonth = e.target.value; render(); };
+    <small class="mut">${buf.saved >= buf.target ? 'Buffer complete. Extra savings can go to investment.' : `${money(buf.target - buf.saved)} to go.`} Investments recorded: ${money(buf.invested)}</small></section>`;
+  $('#main').innerHTML = `<header class="home-head"><h2>Dashboard</h2><span class="mut">${range}</span></header>
+  <div class="chips d-periods" role="group" aria-label="Period">${PERIODS.map(([k, l]) => `<button type="button" class="chip ${k === p ? 'on' : ''}" data-p="${k}" aria-pressed="${k === p}">${l}</button>`).join('')}</div>
+  ${dashAlert(p, d)}
+  <div class="dgrid">${plan}${went}${stop}${wants}${split}${bills}${buffer}</div>`;
+  document.querySelectorAll('.d-periods .chip').forEach(c => c.onclick = () => { S.dashPeriod = c.dataset.p; render(); });
+  document.querySelectorAll('.d-bar[data-q]').forEach(r => r.onclick = () => { S.q = ''; S.fName = r.dataset.q; S.fType = 'Expense'; S.listMonth = p === 'month' ? cur : 'all'; S.listFrom = p === '3m' || p === 'year' ? d.ms[0] : null; go('list'); });
+  if ($('#dMix')) $('#dMix').onclick = openMixedList;
+  if ($('#dAddIncome')) $('#dAddIncome').onclick = () => { S.addKind = 'received'; go('add'); };
 }
 
 /* ================= Reports ================= */
