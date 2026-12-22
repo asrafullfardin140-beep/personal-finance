@@ -259,3 +259,32 @@ button.d-bar:hover .d-n{text-decoration:underline;text-underline-offset:3px}
 }
 .lfilter{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#e2e8f0;border-radius:10px;padding:4px 4px 4px 12px;margin:-4px 0 10px;font-size:13px}
 .lfilter .link{min-height:32px;padding:4px 8px;font-size:13px}
+
+/* ===== Savings ===== */
+.d-wide{grid-column:1/-1}
+.d-hold{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.d-tile{display:flex;flex-direction:column;gap:2px;background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.d-tile.gold{background:#fefce8;border-color:#fde68a}
+.d-tile>.mut{font-size:13px}
+.d-tile b{font-size:24px;line-height:1.15;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.d-tile small{font-size:12px}
+.d-gold{margin-top:12px;font-size:14px}
+.d-gold p{margin:0 0 4px}
+.d-gold>.mut{font-size:13px}
+.d-price{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.d-price label{margin-top:0}
+.d-price .row{gap:6px;align-items:center}
+.d-price input{max-width:160px;min-height:40px;padding:8px 10px}
+.d-price .sm{min-height:40px}
+.d-price p{margin-top:8px}
+.d-cur{color:var(--mut)}
+.d-buys{margin-top:10px}
+.d-buys summary{cursor:pointer;color:var(--blue);font-size:14px;min-height:32px;display:flex;align-items:center}
+.d-tbl{width:100%;font-size:13px;margin-top:6px}
+.d-tbl th:first-child,.d-tbl td:first-child{text-align:left}
+.d-tbl tr[data-id]{cursor:pointer}
+.d-tbl tr[data-id]:hover td{background:#f8fafc}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:0 10px}
+.dir{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:8px auto 0;max-width:260px;background:#f1f5f9;padding:3px;border-radius:10px}
+.dir button{border:0;background:none;min-height:36px;font-size:14px;font-weight:600;color:var(--mut);border-radius:8px}
+.dir button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(15,23,42,.12)}

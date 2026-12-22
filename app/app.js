@@ -53,10 +53,32 @@ function budget(m) {
   const daysLeft = m === cur ? daysInMonth(m) - +today().slice(8) + 1 : m > cur ? daysInMonth(m) : 0;
   return { m, base, cats, bills, unpaid, spent, safe, wants, daysLeft, rows };
 }
+/* savings: cash balance + gold holdings (grams, what you paid, where it is) */
+const SAVE_TYPES = ['Savings/investment', 'Savings withdrawal', 'Savings correction'];
+const GOLD_WHERE = ['In the app', 'Collected', 'At home', 'Other'];
+function savingsStatus() {
+  let cash = 0;
+  const gold = { bought: 0, out: 0, paid: 0, fees: 0, buys: [], where: {}, noGrams: 0 };
+  for (const t of S.txs) {
+    if (!SAVE_TYPES.includes(t.tx_type)) continue;
+    const put = t.tx_type === 'Savings/investment', a = +t.amount;
+    if (t.expense_name !== 'Gold') { cash += put ? a : -a; continue; }
+    const g = +t.grams || 0, w = t.kept_at || 'Not set';
+    if (put) { gold.bought += g; gold.paid += a; gold.fees += +t.fee || 0; gold.buys.push(t); if (!g) gold.noGrams++; }
+    else gold.out += g;
+    gold.where[w] = (gold.where[w] || 0) + (put ? g : -g);
+  }
+  gold.grams = gold.bought - gold.out;
+  gold.cost = gold.bought > 0 ? gold.paid * gold.grams / gold.bought : 0; // what you paid for the gold you still have
+  gold.perGram = gold.bought > 0 ? (gold.paid - gold.fees) / gold.bought : 0;
+  gold.buys.sort((a, b) => a.tx_date < b.tx_date ? -1 : 1);
+  return { cash, gold, total: cash + gold.cost };
+}
+const fmtG = g => (Math.round(g * 10000) / 10000).toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 4 }) + 'g';
 function bufferStatus() {
   const months = +(S.settings.buffer_months ?? 3);
   const target = months * S.bills.filter(b => b.active).reduce((a, b) => a + +b.expected, 0);
-  const saved = S.txs.reduce((a, t) => a + (t.tx_type === 'Savings/investment' && t.budget === 'Saving' ? +t.amount : t.tx_type === 'Savings withdrawal' ? -t.amount : 0), 0);
+  const saved = S.txs.reduce((a, t) => a + (t.tx_type === 'Savings/investment' && t.budget === 'Saving' ? +t.amount : t.tx_type === 'Savings withdrawal' || t.tx_type === 'Savings correction' ? -t.amount : 0), 0);
   const invested = S.txs.reduce((a, t) => a + (t.tx_type === 'Savings/investment' && t.budget === 'Investment' ? +t.amount : 0), 0);
   return { months, target, saved, invested };
 }
@@ -324,6 +346,11 @@ function formHtml(t, quick) {
     <div><label>Budget category</label><select id="f_budget">${optionsHtml(active('budget').map(o => o.name), t.budget, '—')}</select></div>
     <div><label>Area</label><select id="f_area">${optionsHtml(active('area').map(o => o.name), t.area, '—')}</select></div>
   </div>
+  <div id="f_goldWrap" class="${t.expense_name === 'Gold' ? '' : 'hidden'}"><div class="grid3">
+    <div><label for="f_grams">Grams</label><input id="f_grams" inputmode="decimal" placeholder="0.5" value="${t.grams ? esc(+t.grams) : ''}"></div>
+    <div><label for="f_fee">Fee in it</label><input id="f_fee" inputmode="decimal" placeholder="0" value="${t.fee ? esc(+t.fee) : ''}"></div>
+    <div><label for="f_kept">Where</label><select id="f_kept">${optionsHtml(GOLD_WHERE, t.kept_at || 'In the app')}</select></div>
+  </div><small class="mut">Fee: any collection or making charge included in the amount.</small></div>
   <label>Description</label>
   <input id="f_desc" value="${esc(t.description)}" placeholder="optional">
   <details ${mo ? 'open' : ''}><summary class="mut" style="margin-top:10px;cursor:pointer">More options</summary>
@@ -349,9 +376,11 @@ function wireForm(root) {
       else { setv('#f_budget', 'Not applicable'); setv('#f_area', 'Not applicable'); }
     }
   }
+  root.syncGold = () => $('#f_goldWrap', root).classList.toggle('hidden', $('#f_exp', root).value !== 'Gold');
   root.getType = () => type;
   root.setType = v => { const b = [...root.querySelectorAll('#f_types button')].find(x => x.dataset.v === v); if (!b) more.value = v; pick(v, b || null); };
   $('#f_exp', root).onchange = e => {
+    root.syncGold();
     const o = list('expense').find(x => x.name === e.target.value);
     if ((type === 'Expense' || type === 'Savings/investment') && o) {
       if (o.default_budget) $('#f_budget', root).value = o.default_budget;
@@ -364,7 +393,11 @@ function wireForm(root) {
     const date = $('#f_date', root).value; if (!date) { toast('Pick a date'); return null; }
     const v = id => $(id, root).value || null;
     const mo = $('#f_mo', root).value, fm = $('#f_funds', root).value;
-    return { amount, tx_type: type, tx_date: date, person: v('#f_person'), expense_name: v('#f_exp'), budget: v('#f_budget'), area: v('#f_area'), description: v('#f_desc'),
+    const isGold = $('#f_exp', root).value === 'Gold' && SAVE_TYPES.includes(type), num = id => parseFloat(String($(id, root).value).replace(/[,৳\s]/g, ''));
+    const grams = isGold ? num('#f_grams') : NaN, fee = isGold ? num('#f_fee') : NaN;
+    if (isGold && !(grams > 0)) { toast('Enter how many grams of gold'); $('#f_grams', root).focus(); return null; }
+    if (isGold && fee >= amount) { toast('The fee must be less than the amount'); return null; }
+    return { grams: isGold ? grams : null, fee: isGold && fee > 0 ? fee : null, kept_at: isGold ? $('#f_kept', root).value : null, amount, tx_type: type, tx_date: date, person: v('#f_person'), expense_name: v('#f_exp'), budget: v('#f_budget'), area: v('#f_area'), description: v('#f_desc'),
       month_override: mo ? mo + '-01' : null, budget_month: isEarned(type) && fm ? fm + '-01' : null };
   };
 }
@@ -458,11 +491,14 @@ function quickPicks(kind) {
   return picks;
 }
 function viewAdd() {
-  const kind = S.addKind in ADDK ? S.addKind : 'spent', picks = quickPicks(kind), K = ADDK[kind];
+  const kind = S.addKind in ADDK ? S.addKind : 'spent', out = kind === 'saved' && S.saveDir === 'out';
+  const K = out ? { ...ADDK.saved, def: 'Savings withdrawal', ask: 'Taken from?' } : ADDK[kind];
+  const picks = out ? ['Cash', 'Gold'].map(x => ({ label: x, type: 'Savings withdrawal', exp: x, budget: 'Not applicable', area: 'Saving' })) : quickPicks(kind);
   const t0 = { tx_type: K.def, tx_date: today(), amount: '', budget: kind === 'spent' ? '' : kind === 'saved' ? 'Saving' : 'Not applicable', area: kind === 'spent' ? '' : kind === 'saved' ? 'Saving' : 'Not applicable', expense_name: '', description: '', person: '' };
   $('#main').innerHTML = `<h2 class="sr-only">Add</h2>
   <div class="card add" id="addCard">
     <div class="kind" role="group" aria-label="What happened">${Object.entries(ADDK).map(([k, v]) => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${v.label}</button>`).join('')}</div>
+    ${kind === 'saved' ? `<div class="dir" role="group" aria-label="Put in or take out">${[['in', 'Put in'], ['out', 'Take out']].map(([d, l]) => `<button type="button" data-d="${d}" class="${(out ? 'out' : 'in') === d ? 'on' : ''}" aria-pressed="${(out ? 'out' : 'in') === d}">${l}</button>`).join('')}</div>` : ''}
     <label class="amt-in" for="f_amount"><span aria-hidden="true">৳</span><input id="f_amount" inputmode="decimal" placeholder="0" autocomplete="off" enterkeyhint="done" aria-label="Amount in taka" value="${esc(S.addAmount || '')}"></label>
     <p class="ask">${K.ask}</p>
     <div class="chips" id="chips">${picks.map((p, i) => `<button type="button" class="chip" data-i="${i}" aria-pressed="false">${esc(p.label)}</button>`).join('')}<button type="button" class="chip ghost" id="chipOther">Other…</button></div>
@@ -473,6 +509,8 @@ function viewAdd() {
   S.addAmount = '';
   const root = $('#addCard'), get = wireForm(root), amt = $('#f_amount');
   if (kind !== 'spent') root.setType(K.def);
+  if (out) { $('#f_budget', root).value = 'Not applicable'; }
+  root.querySelectorAll('.dir button').forEach(b => b.onclick = () => { S.saveDir = b.dataset.d; S.addAmount = amt.value; viewAdd(); });
   const sum = () => {
     const v = id => $(id, root).value, d = v('#f_date');
     const when = d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : d ? fmtDate(d) : 'No date';
@@ -488,7 +526,8 @@ function viewAdd() {
     const p = picks[+c.dataset.i], set = (id, v) => { const el = $(id, root); if (v && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v)); el.value = v || ''; };
     root.querySelectorAll('.chip').forEach(x => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
     c.classList.add('on'); c.setAttribute('aria-pressed', 'true');
-    root.setType(p.type); set('#f_exp', p.exp); set('#f_budget', p.budget); set('#f_area', p.area); sum();
+    root.setType(p.type); set('#f_exp', p.exp); set('#f_budget', p.budget); set('#f_area', p.area); root.syncGold(); sum();
+    if (p.exp === 'Gold') { $('#moreBox').open = true; }
     if (!amt.value) amt.focus();
   });
   $('#chipOther').onclick = () => { $('#moreBox').open = true; $('#f_exp', root).focus(); };
@@ -522,7 +561,7 @@ function viewMore() {
 function txRow(t, withDate) {
   const c = Number(t.cash_effect);
   const funds = isEarned(t.tx_type) ? `pays for ${monthLabel(fundsMonth(t))}` : '';
-  const bits = [withDate ? dayLabel(t.tx_date) : '', t.tx_type !== 'Expense' ? t.tx_type : '', t.budget && t.budget !== 'Not applicable' ? t.budget : '', funds, t.description].filter(Boolean);
+  const bits = [withDate ? dayLabel(t.tx_date) : '', t.tx_type !== 'Expense' ? t.tx_type : '', +t.grams ? fmtG(+t.grams) + (t.kept_at ? ' ' + t.kept_at.toLowerCase() : '') : '', t.budget && t.budget !== 'Not applicable' ? t.budget : '', funds, t.description].filter(Boolean);
   return `<button type="button" class="tx" data-id="${t.id}"><span class="tx-main"><span class="t1">${esc(t.expense_name || t.tx_type)}${t.person ? ' · ' + esc(t.person) : ''}</span>
   <span class="t2">${esc(bits.join(' · '))}${t.pending ? ' <span class="tag part">Not uploaded yet</span>' : ''}</span></span>
   <span class="amt ${c < 0 ? 'neg' : c > 0 ? 'pos' : 'zero'}">${c === 0 ? money(t.amount) : (c < 0 ? '−' : '+') + money(Math.abs(c)).replace('−', '')}</span></button>`;
@@ -678,13 +717,42 @@ function viewDash() {
     <div class="row"><b class="grow">${money(buf.saved)} saved</b><small class="mut">goal ${money(buf.target)}</small></div>
     <div class="track"><i style="width:${Math.min(100, buf.target ? buf.saved / buf.target * 100 : 0)}%;background:${buf.saved >= buf.target ? '#16a34a' : '#2563eb'}"></i></div>
     <small class="mut">${buf.saved >= buf.target ? 'Buffer complete. Extra savings can go to investment.' : `${money(buf.target - buf.saved)} to go.`} Investments recorded: ${money(buf.invested)}</small></section>`;
+  // your savings right now: cash + gold
+  const sv = savingsStatus(), G = sv.gold, price = +S.settings.gold_price || 0;
+  const worth = price * G.grams, gain = worth - G.cost;
+  const savings = `<section class="card d-wide" id="dSavings"><div class="d-head"><h3>Your savings now</h3><span class="mut">${money(sv.total)} at what you paid</span></div>
+    <div class="d-hold">
+      <div class="d-tile"><span class="mut">Cash</span><b>${money(sv.cash)}</b><small class="mut">saved, after what you took out</small></div>
+      <div class="d-tile gold"><span class="mut">Gold</span><b>${fmtG(G.grams)}</b><small class="mut">you paid ${money(G.cost)}</small></div>
+    </div>
+    ${G.buys.length ? `<div class="d-gold">
+      <p>Average <b>${money(G.perGram)}</b> per gram${G.fees ? `, plus <b>${money(G.fees)}</b> in collection fees` : ''}.</p>
+      <p class="mut">${Object.entries(G.where).filter(([, g]) => Math.abs(g) > 0.00005).map(([w, g]) => `${esc(w)} ${fmtG(g)}`).join(' · ')}</p>
+      <div class="d-price"><label for="goldPrice">Today's price per gram</label>
+        <div class="row"><span class="d-cur">৳</span><input id="goldPrice" inputmode="decimal" placeholder="e.g. 21000" value="${price || ''}"><button class="sm" id="goldSave">Update</button></div>
+        ${price ? `<p>Worth about <b>${money(worth)}</b> today · <b class="${gain < 0 ? 'neg' : 'pos'}">${gain < 0 ? 'loss' : 'gain'} ${money(Math.abs(gain))}</b></p>` : '<p class="mut">Enter today\'s price to see what your gold is worth.</p>'}</div>
+      <details class="d-buys"><summary>${G.buys.length} gold ${G.buys.length === 1 ? 'buy' : 'buys'}</summary>
+        <table class="tbl d-tbl"><tr><th>Date</th><th>Grams</th><th>Paid</th><th>Per gram</th></tr>
+        ${G.buys.map(t => `<tr data-id="${t.id}"><td>${fmtDate(t.tx_date)}</td><td>${+t.grams ? fmtG(+t.grams) : '<span class="neg">add</span>'}</td><td>${money(t.amount)}${+t.fee ? `<br><small class="mut">fee ${money(t.fee)}</small>` : ''}</td><td>${+t.grams ? money((t.amount - (+t.fee || 0)) / t.grams) : '—'}</td></tr>`).join('')}</table>
+        <small class="mut">Tap a row to edit it.</small></details>
+      ${G.noGrams ? `<p class="neg d-hint">${G.noGrams} gold ${G.noGrams === 1 ? 'buy has' : 'buys have'} no grams yet. Open it and add the grams.</p>` : ''}
+    </div>` : ''}
+    <p class="mut d-hint">To record saving or taking money out, use Add → Saved.</p></section>`;
   $('#main').innerHTML = `<header class="home-head"><h2>Dashboard</h2><span class="mut">${range}</span></header>
   <div class="chips d-periods" role="group" aria-label="Period">${PERIODS.map(([k, l]) => `<button type="button" class="chip ${k === p ? 'on' : ''}" data-p="${k}" aria-pressed="${k === p}">${l}</button>`).join('')}</div>
   ${dashAlert(p, d)}
-  <div class="dgrid">${plan}${went}${stop}${wants}${split}${bills}${buffer}</div>`;
+  <div class="dgrid">${savings}${plan}${went}${stop}${wants}${split}${bills}${buffer}</div>`;
   document.querySelectorAll('.d-periods .chip').forEach(c => c.onclick = () => { S.dashPeriod = c.dataset.p; render(); });
   document.querySelectorAll('.d-bar[data-q]').forEach(r => r.onclick = () => { S.q = ''; S.fName = r.dataset.q; S.fType = 'Expense'; S.listMonth = p === 'month' ? cur : 'all'; S.listFrom = p === '3m' || p === 'year' ? d.ms[0] : null; go('list'); });
   if ($('#dMix')) $('#dMix').onclick = openMixedList;
+  document.querySelectorAll('.d-tbl tr[data-id]').forEach(r => r.onclick = () => editTx(r.dataset.id));
+  if ($('#goldSave')) $('#goldSave').onclick = async () => {
+    const v = parseFloat(String($('#goldPrice').value).replace(/[,৳\s]/g, ''));
+    if (!(v > 0)) { toast('Enter the price for 1 gram'); return $('#goldPrice').focus(); }
+    S.settings.gold_price = v; saveCache(); render();
+    const { error } = await sb.from('app_settings').upsert({ key: 'gold_price', value: v });
+    toast(error ? (isNetErr(error) ? 'Saved on this device. It will sync when you are online.' : error.message) : 'Gold price updated');
+  };
   if ($('#dAddIncome')) $('#dAddIncome').onclick = () => { S.addKind = 'received'; go('add'); };
 }
 
@@ -1193,7 +1261,7 @@ function updateOfflineBar() {
 }
 
 /* ================= C: monthly backup ================= */
-const TX_COLS = ['id', 'tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month_override', 'source', 'review_note', 'created_at', 'budget_month'];
+const TX_COLS = ['id', 'tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month_override', 'source', 'review_note', 'created_at', 'budget_month', 'grams', 'fee', 'kept_at'];
 const lastBackup = () => { const a = S.settings.last_backup, b = localStorage.getItem('pf_last_backup'); return [a, b].filter(Boolean).sort().pop() || null; };
 const daysSince = iso => iso ? Math.floor((Date.now() - new Date(iso)) / 864e5) : Infinity;
 function backupDue() { return daysSince(lastBackup()) >= 30 && daysSince(localStorage.getItem('pf_backup_snooze')) >= 3 && S.txs.length > 0; }
