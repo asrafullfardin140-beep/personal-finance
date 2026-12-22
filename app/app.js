@@ -290,12 +290,12 @@ const ICON = {
   gear: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>',
   phone: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>'
 };
-const NAV_OF = { home: 'home', add: 'add', list: 'list', more: 'more', dash: 'dash', reports: 'more', settings: 'more' };
+const NAV_OF = { home: 'home', add: 'add', list: 'list', more: 'more', dash: 'dash', brk: 'dash', reports: 'more', settings: 'more' };
 function go(v) { S.view = v; render(); window.scrollTo(0, 0); }
 document.querySelectorAll('#nav button').forEach(b => b.onclick = () => go(b.dataset.view));
 function render() {
   document.querySelectorAll('#nav button').forEach(b => { const on = b.dataset.view === NAV_OF[S.view]; b.classList.toggle('active', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
-  ({ home: viewHome, add: viewAdd, list: viewList, more: viewMore, dash: viewDash, reports: viewReports, settings: viewSettings })[S.view]();
+  ({ home: viewHome, add: viewAdd, list: viewList, more: viewMore, dash: viewDash, brk: viewBrk, reports: viewReports, settings: viewSettings })[S.view]();
   const m = $('#main');
   if (['reports', 'settings'].includes(S.view)) m.insertAdjacentHTML('afterbegin', `<button class="back" data-go="more">${ICON.back}More</button>`);
   if (['home', 'more', 'settings'].includes(S.view)) {
@@ -613,16 +613,16 @@ function viewList() {
   <div id="rows"></div>`;
   const draw = () => {
     const q = S.q.toLowerCase();
-    const rows = S.txs.filter(t => (S.listMonth === 'all' || txMonth(t) === S.listMonth) && (!S.listFrom || S.listMonth !== 'all' || txMonth(t) >= S.listFrom) && (!S.fName || (t.expense_name || 'Unspecified') === S.fName) && (!S.fType || t.tx_type === S.fType) &&
+    const rows = S.txs.filter(t => (S.listMonth === 'all' || txMonth(t) === S.listMonth) && (!S.listFrom || S.listMonth !== 'all' || txMonth(t) >= S.listFrom) && (!S.fName || (t.expense_name || 'Unspecified') === S.fName) && (!S.fArea || (t.area || 'Not set') === S.fArea) && (!S.fBudget || (t.budget || 'Not set') === S.fBudget) && (!S.fType || t.tx_type === S.fType) &&
       (!q || [t.description, t.expense_name, t.person, t.tx_type, t.budget, t.area].some(x => (x || '').toLowerCase().includes(q))));
     const sum = rows.reduce((a, t) => a + Number(t.cash_effect), 0);
     const days = []; let cur = null;
     for (const t of rows.slice(0, 300)) { if (!cur || cur.d !== t.tx_date) days.push(cur = { d: t.tx_date, rows: [], net: 0 }); cur.rows.push(t); cur.net += Number(t.cash_effect) || 0; }
-    $('#rows').innerHTML = `<p class="mut count">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} · net ${money(sum)}</p>${S.fName || (S.listFrom && S.listMonth === 'all') ? `<p class="lfilter"><span>Only <b>${esc(S.fName || 'all')}</b>${S.listFrom && S.listMonth === 'all' ? ` since ${monthLabel(S.listFrom)}` : ''}</span><button class="link" id="lAll">Show everything</button></p>` : ''}` +
+    $('#rows').innerHTML = `<p class="mut count">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} · net ${money(sum)}</p>${S.fName || S.fArea || S.fBudget || (S.listFrom && S.listMonth === 'all') ? `<p class="lfilter"><span>Only <b>${esc([S.fName, S.fArea, S.fBudget].filter(Boolean).join(' · ') || 'all')}</b>${S.listFrom && S.listMonth === 'all' ? ` since ${monthLabel(S.listFrom)}` : ''}</span><button class="link" id="lAll">Show everything</button></p>` : ''}` +
       (days.length ? `<div class="card daylist">${days.map(g => `<section class="day"><h3 class="day-h"><span>${dayLabel(g.d)}</span><span>${g.rows.length > 1 && g.net ? money(g.net) : ''}</span></h3>${g.rows.map(t => txRow(t)).join('')}</section>`).join('')}</div>` : '<p class="card mut">Nothing matches. Try another word or "All months".</p>') +
       (rows.length > 300 ? '<p class="mut">Showing the newest 300 — pick a month to see the rest.</p>' : '');
     bindRows($('#rows'));
-    if ($('#lAll')) $('#lAll').onclick = () => { S.listFrom = null; S.fName = null; draw(); };
+    if ($('#lAll')) $('#lAll').onclick = () => { S.listFrom = null; S.fName = null; S.fArea = null; S.fBudget = null; draw(); };
   };
   $('#lm').onchange = e => { S.listMonth = e.target.value; S.listFrom = null; draw(); };
   $('#lt').onchange = e => { S.fType = e.target.value; draw(); };
@@ -659,6 +659,33 @@ function dashData(p) {
   const areas = by(t => t.area || 'Not set', exp);
   return { ms, base, cats, total, names, stop, areas };
 }
+/* spending groups: a budget (Needs/Wants/Sadakah) or an area (Personal/Family…), or both */
+const AREA_PAL = { Family: '#475569', Personal: '#7c3aed', Sadakah: '#0d9488', 'Loans & repayments': '#b45309' };
+const grpCol = g => g.budget && !g.area ? CAT_COL[g.budget] || UNKNOWN_COL : AREA_PAL[g.area] || (g.budget ? CAT_COL[g.budget] : null) || '#64748b';
+const grpName = g => [g.area, g.budget].filter(Boolean).join(' · ');
+const inGrp = (t, g) => t.tx_type === 'Expense' && (!g.area || (t.area || 'Not set') === g.area) && (!g.budget || (t.budget || 'Not set') === g.budget);
+const spentIn = ms => { const s = new Set(ms); return S.txs.filter(t => t.tx_type === 'Expense' && s.has(txMonth(t))); };
+/* which months are "now" and which are "usual" for each period; only months with any spending count */
+function cmpWindow(p) {
+  const cur = ym(today()), has = new Set(S.txs.filter(t => t.tx_type === 'Expense').map(txMonth));
+  const back = (from, n) => Array.from({ length: n }, (_, i) => addMonths(from, -(i + 1))).filter(m => has.has(m));
+  if (p === 'month') return { now: [cur], usual: back(cur, 12), label: `${monthLabel(cur)} so far vs your usual month` };
+  if (p === '3m' || p === 'all') { const now = [addMonths(cur, -2), addMonths(cur, -1), cur], usual = p === '3m' ? back(now[0], 12) : [...has].filter(m => m < now[0]);
+    return { now, usual, label: p === '3m' ? 'last 3 months vs the 12 before' : 'last 3 months vs all the months before' }; }
+  const y = cur.slice(0, 4), now = periodMonths('year');
+  return { now, usual: back(now[0], 12), label: `${y} vs ${+y - 1}, per month` };
+}
+function perMonth(g, ms) {
+  const set = new Set(ms), rows = S.txs.filter(t => inGrp(t, g) && set.has(txMonth(t)));
+  const n = Math.max(1, new Set(S.txs.filter(t => t.tx_type === 'Expense' && set.has(txMonth(t))).map(txMonth)).size);
+  return rows.reduce((a, t) => a + +t.amount, 0) / n;
+}
+function vsUsual(now, usual) {
+  if (!(usual > 0)) return now > 0 ? { cls: 'up', txt: 'new' } : { cls: 'same', txt: '—' };
+  const d = (now - usual) / usual * 100;
+  return Math.abs(d) < 10 ? { cls: 'same', txt: 'about the same', d } : { cls: d > 0 ? 'up' : 'down', txt: `${d > 0 ? '↑' : '↓'} ${Math.round(Math.abs(d))}%`, d };
+}
+function openGroup(g) { S.brk = g; go('brk'); }
 function dashAlert(p, d) {
   const cur = ym(today()), icon = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${k === 'bad' ? '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/>' : k === 'good' ? '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>' : '<circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/>'}</svg>`;
   const card = (k, head, sub, extra = '') => `<section class="d-alert ${k}" role="status">${icon(k)}<div><p class="d-alert-h">${head}</p><p class="d-alert-s">${sub}</p>${extra}</div></section>`;
@@ -703,11 +730,30 @@ function viewDash() {
     <div class="d-cols" role="img" aria-label="Wants spending per month: ${W.map(w => `${monthLabel(w.m)} ${money(w.act)}${w.goal ? ` of ${money(w.goal)} limit` : ''}`).join(', ')}">
     ${W.map(w => `<div class="d-col" title="${monthLabel(w.m)}: ${money(w.act)}${w.goal ? ` of ${money(w.goal)}` : ' · no income set'}"><div class="d-colbox">${w.goal ? `<span class="d-lim" style="bottom:${w.goal / wmx * 100}%"></span>` : ''}<i class="${w.goal && w.act > w.goal ? 'over' : ''}" style="height:${w.act ? Math.max(2, w.act / wmx * 100) : 0}%"></i></div><span>${MON[+w.m.slice(5) - 1].slice(0, W.length > 8 ? 1 : 3)}</span></div>`).join('')}</div>
     <p class="mut d-hint">${judged.length ? `Over the limit in <b class="${overN ? 'neg' : ''}">${overN} of ${judged.length}</b> months` : 'No limits set for these months'}${worst.length ? ` · most: ${worst.map(w => `${MON[+w.m.slice(5) - 1]} ${money(w.act)}`).join(', ')}` : ''}</p></section>`;
-  // family vs personal
-  const areas = d.areas.slice(0, 4).concat(d.areas.length > 4 ? [{ k: 'Other', s: d.areas.slice(4).reduce((a, g) => a + g.s, 0) }] : []);
-  const split = d.total ? `<section class="card"><div class="d-head"><h3>Family vs personal</h3><span class="mut">who the spending was for</span></div>
-    <div class="d-split" role="img" aria-label="${areas.map(a => `${esc(a.k)} ${Math.round(a.s / d.total * 100)}%`).join(', ')}">${areas.map((a, i) => `<i style="flex:${a.s};background:${AREA_COL[i]}"></i>`).join('')}</div>
-    <div class="d-legend col">${areas.map((a, i) => `<span><i style="background:${AREA_COL[i]}"></i><span class="grow">${esc(a.k)}</span><b>${money(a.s)}</b><small class="mut">${Math.round(a.s / d.total * 100)}%</small></span>`).join('')}</div></section>` : '';
+  // compared with usual
+  const W2 = cmpWindow(p), groups = [{ budget: 'Needs' }, { budget: 'Wants' }, { budget: 'Sadakah' }, ...d.areas.filter(a => ['Personal', 'Family'].includes(a.k)).map(a => ({ area: a.k }))];
+  const cmp = groups.map(g => ({ g, now: perMonth(g, W2.now), usual: W2.usual.length ? perMonth(g, W2.usual) : 0 })).filter(r => r.now || r.usual);
+  const cmx = Math.max(1, ...cmp.map(r => Math.max(r.now, r.usual))) * 1.04;
+  const worstUp = cmp.map(r => ({ ...r, diff: r.now - r.usual })).filter(r => r.usual > 0 && r.now > r.usual * 1.1).sort((a, b) => b.diff - a.diff)[0];
+  const compare = `<section class="card"><div class="d-head"><h3>Compared with usual</h3><span class="mut">${esc(W2.label)}</span></div>
+    ${!W2.usual.length ? '<p class="mut">Not enough earlier months to compare with yet.</p>' : cmp.map(r => { const v = vsUsual(r.now, r.usual);
+      return `<button type="button" class="d-cmp" data-g='${esc(JSON.stringify(r.g))}'><span class="d-n">${esc(grpName(r.g))}</span>
+        <span class="d-ctrack"><i style="width:${Math.max(r.now ? 1 : 0, r.now / cmx * 100)}%;background:${grpCol(r.g)}"></i>${r.usual ? `<span class="d-mark" style="left:${r.usual / cmx * 100}%"></span>` : ''}</span>
+        <span class="d-cv"><b>${money(r.now)}</b><small class="d-delta ${v.cls}">${v.txt}</small></span></button>`; }).join('')}
+    ${W2.usual.length ? `<p class="mut d-hint">Per month. The black line is your usual month${worstUp ? ` · <b>${esc(grpName(worstUp.g))}</b> is up most: ${money(worstUp.diff)} a month more` : ''}. Tap a row for the details.</p>` : ''}</section>`;
+  // who the money is for
+  const areas = d.areas.slice(0, 4).concat(d.areas.length > 4 ? [{ k: 'Other', s: d.areas.slice(4).reduce((a, g) => a + g.s, 0), n: d.areas.slice(4).reduce((a, g) => a + g.n, 0), b: {} }] : []);
+  const mAreas = (d.areas.some(a => ['Personal', 'Family'].includes(a.k)) ? d.areas.filter(a => ['Personal', 'Family'].includes(a.k)) : d.areas.filter(a => (a.b.Needs || 0) + (a.b.Wants || 0) > 0).slice(0, 2));
+  const cell = (a, k) => { const v = a.b[k] || 0, mxv = Math.max(1, ...mAreas.flatMap(x => [x.b.Needs || 0, x.b.Wants || 0]));
+    const a2 = 0.12 + 0.78 * v / mxv;
+    return `<button type="button" class="d-cell ${k === 'Wants' ? 'w' : 'n'}${a2 > 0.55 ? ' dk' : ''}" style="--a:${a2.toFixed(2)}" data-g='${esc(JSON.stringify({ area: a.k, budget: k }))}' ${v ? '' : 'disabled'}><b>${money(v)}</b><small>${d.total ? Math.round(v / d.total * 100) : 0}%</small></button>`; };
+  const wantsTot = d.areas.reduce((a, x) => a + (x.b.Wants || 0), 0), wantTop = [...d.areas].sort((a, b) => (b.b.Wants || 0) - (a.b.Wants || 0))[0];
+  const whoFor = d.total ? `<section class="card"><div class="d-head"><h3>Who it's for</h3><span class="mut">${money(d.total)} spent</span></div>
+    <div class="d-split" role="img" aria-label="${areas.map(a => `${esc(a.k)} ${Math.round(a.s / d.total * 100)}%`).join(', ')}">${areas.map((a, i) => `<i style="flex:${a.s};background:${AREA_PAL[a.k] || AREA_COL[i]}"></i>`).join('')}</div>
+    ${areas.map((a, i) => `<button type="button" class="d-who" ${a.k === 'Other' ? 'disabled' : `data-g='${esc(JSON.stringify({ area: a.k }))}'`}><i style="background:${AREA_PAL[a.k] || AREA_COL[i]}"></i><span class="grow">${esc(a.k)}<small class="mut">${a.n} ${a.n === 1 ? 'entry' : 'entries'}</small></span><b>${money(a.s)}</b><small class="mut d-pc">${Math.round(a.s / d.total * 100)}%</small>${a.k === 'Other' ? '<span class="d-chev"></span>' : '<span class="d-chev">›</span>'}</button>`).join('')}
+    ${mAreas.length ? `<div class="d-mx"><span></span><span class="mut">Needs</span><span class="mut">Wants</span>
+      ${mAreas.map(a => `<span class="d-mxr">${esc(a.k)}</span>${cell(a, 'Needs')}${cell(a, 'Wants')}`).join('')}</div>
+      ${wantsTot && wantTop?.b.Wants ? `<p class="d-hint"><b>${Math.round(wantTop.b.Wants / wantsTot * 100)}%</b> of your Wants ${wantTop.k === 'Personal' ? 'were for yourself' : `went to ${esc(wantTop.k)}`}.</p>` : ''}` : ''}</section>` : '';
   // this month's bills + emergency buffer (was "Budget details")
   const b = budget(cur), buf = bufferStatus();
   const billsExp = b.bills.reduce((a, x) => a + +x.expected, 0), billsPaid = b.bills.reduce((a, x) => a + Math.min(x.paid, +x.expected), 0);
@@ -741,9 +787,10 @@ function viewDash() {
   $('#main').innerHTML = `<header class="home-head"><h2>Dashboard</h2><span class="mut">${range}</span></header>
   <div class="chips d-periods" role="group" aria-label="Period">${PERIODS.map(([k, l]) => `<button type="button" class="chip ${k === p ? 'on' : ''}" data-p="${k}" aria-pressed="${k === p}">${l}</button>`).join('')}</div>
   ${dashAlert(p, d)}
-  <div class="dgrid">${savings}${plan}${went}${stop}${wants}${split}${bills}${buffer}</div>`;
+  <div class="dgrid">${savings}${plan}${compare}${whoFor}${went}${stop}${wants}${bills}${buffer}</div>`;
   document.querySelectorAll('.d-periods .chip').forEach(c => c.onclick = () => { S.dashPeriod = c.dataset.p; render(); });
-  document.querySelectorAll('.d-bar[data-q]').forEach(r => r.onclick = () => { S.q = ''; S.fName = r.dataset.q; S.fType = 'Expense'; S.listMonth = p === 'month' ? cur : 'all'; S.listFrom = p === '3m' || p === 'year' ? d.ms[0] : null; go('list'); });
+  document.querySelectorAll('.d-bar[data-q]').forEach(r => r.onclick = () => listFor({ name: r.dataset.q }, p, d.ms));
+  document.querySelectorAll('#main [data-g]').forEach(r => r.onclick = () => openGroup(JSON.parse(r.dataset.g)));
   if ($('#dMix')) $('#dMix').onclick = openMixedList;
   document.querySelectorAll('.d-tbl tr[data-id]').forEach(r => r.onclick = () => editTx(r.dataset.id));
   if ($('#goldSave')) $('#goldSave').onclick = async () => {
@@ -754,6 +801,62 @@ function viewDash() {
     toast(error ? (isNetErr(error) ? 'Saved on this device. It will sync when you are online.' : error.message) : 'Gold price updated');
   };
   if ($('#dAddIncome')) $('#dAddIncome').onclick = () => { S.addKind = 'received'; go('add'); };
+}
+
+/* open History filtered to an item / group for the chosen period */
+function listFor(f, p, ms) {
+  const cur = ym(today());
+  S.q = ''; S.fName = f.name || null; S.fArea = f.area || null; S.fBudget = f.budget || null; S.fType = 'Expense';
+  S.listMonth = p === 'month' ? cur : 'all'; S.listFrom = p === '3m' || p === 'year' ? ms[0] : null; go('list');
+}
+
+/* ================= Group detail: Personal, Family, Wants… ================= */
+function viewBrk() {
+  const g = S.brk || { area: 'Personal' }, p = S.dashPeriod || 'year', ms = periodMonths(p), col = grpCol(g), cur = ym(today());
+  const rows = spentIn(ms).filter(t => inGrp(t, g)), total = rows.reduce((a, t) => a + +t.amount, 0);
+  const W2 = cmpWindow(p), now = perMonth(g, W2.now), usual = W2.usual.length ? perMonth(g, W2.usual) : 0, v = vsUsual(now, usual);
+  const by = key => { const o = {}; for (const t of rows) { const k = key(t); (o[k] = o[k] || { k, s: 0, n: 0 }); o[k].s += +t.amount; o[k].n++; } return Object.values(o).sort((a, b) => b.s - a.s); };
+  const items = by(t => t.expense_name || 'Unspecified');
+  // the split inside this group: by budget for an area, by area for a budget
+  const splitKey = g.area && !g.budget ? 'budget' : g.budget && !g.area ? 'area' : null;
+  const parts = splitKey ? by(t => t[splitKey] || 'Not set') : [];
+  const partCol = (k, i) => splitKey === 'budget' ? CAT_COL[k] || UNKNOWN_COL : AREA_PAL[k] || AREA_COL[Math.min(i, AREA_COL.length - 1)];
+  // by month
+  const bm = p === 'month' ? Array.from({ length: 6 }, (_, i) => addMonths(cur, i - 5)) : ms.slice(-12);
+  const M = bm.map(m => ({ m, s: S.txs.filter(t => inGrp(t, g) && txMonth(t) === m).reduce((a, t) => a + +t.amount, 0) }));
+  const withData = M.filter(x => x.s > 0), avg = withData.length ? perMonth(g, bm) : 0;
+  const mmx = Math.max(1, ...M.map(x => x.s));
+  const imx = items[0]?.s || 1, TOP = 12, shown = items.slice(0, TOP), more = items.slice(TOP);
+  const range = ms.length > 1 ? `${monthLabel(ms[0])} – ${monthLabel(ms[ms.length - 1])}` : monthLabel(ms[0]);
+  $('#main').innerHTML = `<button class="back" data-go="dash">${ICON.back}Dashboard</button>
+  <header class="home-head"><h2 class="b-title"><i style="background:${col}"></i>${esc(grpName(g))}</h2><span class="mut">${range}</span></header>
+  <div class="chips d-periods" role="group" aria-label="Period">${PERIODS.map(([k, l]) => `<button type="button" class="chip ${k === p ? 'on' : ''}" data-p="${k}" aria-pressed="${k === p}">${l}</button>`).join('')}</div>
+  <section class="card b-sum">
+    <div class="b-total"><b>${money(total)}</b><span class="mut">${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}${ms.length > 1 && total && !W2.usual.length ? ` · about ${money(perMonth(g, ms))} a month` : ''}</span></div>
+    ${W2.usual.length ? `<p class="b-vs"><span class="d-delta ${v.cls}">${v.txt}</span> <span class="mut">${money(now)} a month vs usual ${money(usual)} · ${esc(W2.label)}</span></p>` : ''}
+    ${parts.length > 1 ? `<div class="d-split" role="img" aria-label="${parts.map(x => `${esc(x.k)} ${Math.round(x.s / total * 100)}%`).join(', ')}">${parts.map((x, i) => `<i style="flex:${x.s};background:${partCol(x.k, i)}"></i>`).join('')}</div>
+      <div class="b-parts">${parts.map((x, i) => `<button type="button" class="b-part" data-g='${esc(JSON.stringify({ ...g, [splitKey]: x.k }))}'><i style="background:${partCol(x.k, i)}"></i>${esc(x.k)} <b>${Math.round(x.s / total * 100)}%</b><small class="mut">${money(x.s)}</small></button>`).join('')}</div>` : ''}
+  </section>
+  <div class="bgrid">
+    <section class="card b-items"><div class="d-head"><h3>What it went on</h3><span class="mut">biggest first</span></div>
+      ${shown.length ? shown.map((x, i) => `<button type="button" class="b-item" data-n="${esc(x.k)}"><span class="b-rank">${i + 1}</span>
+        <span class="b-mid"><span class="b-name">${esc(x.k)}<small class="${x.k === MIXED ? 'neg' : 'mut'}">${x.n}×${x.k === MIXED ? ' · not sorted' : x.n > 1 ? ` · ~${money(x.s / x.n)} each` : ''}</small></span>
+        <span class="b-bar"><i style="width:${Math.max(1, x.s / imx * 100)}%;background:${x.k === MIXED || isVague(x.k) ? UNKNOWN_COL : col}"></i></span></span>
+        <span class="b-amt"><b>${money(x.s)}</b><small class="mut">${Math.round(x.s / total * 100)}%</small></span></button>`).join('')
+        + (more.length ? `<p class="mut b-more">+ ${more.length} more · ${money(more.reduce((a, x) => a + x.s, 0))} <button class="link" id="bAll">See all entries</button></p>` : '')
+        : '<p class="mut">Nothing spent here in this period.</p>'}
+      ${items.some(x => x.k === MIXED) ? `<p class="d-hint">Mixed expenses hide what you really bought. <button class="link" id="bMix">Break it down</button></p>` : ''}
+      ${shown.length ? '<p class="mut d-hint">Tap an item to see every entry and its date.</p>' : ''}</section>
+    <section class="card"><div class="d-head"><h3>Each month</h3><span class="mut">dash = average${avg ? ` ${money(avg)}` : ''}</span></div>
+      <div class="d-cols" role="img" aria-label="${esc(grpName(g))} per month: ${M.map(x => `${monthLabel(x.m)} ${money(x.s)}`).join(', ')}">
+      ${M.map(x => `<div class="d-col" title="${monthLabel(x.m)}: ${money(x.s)}"><div class="d-colbox">${avg ? `<span class="d-lim" style="bottom:${avg / mmx * 100}%"></span>` : ''}<i style="height:${x.s ? Math.max(2, x.s / mmx * 100) : 0}%;background:${col};opacity:${x.s > avg * 1.1 ? 1 : .55}"></i></div><span>${MON[+x.m.slice(5) - 1].slice(0, M.length > 8 ? 1 : 3)}</span></div>`).join('')}</div>
+      <p class="mut d-hint">${withData.length ? `Darker bars are above average${(() => { const top = [...M].sort((a, b) => b.s - a.s)[0]; return top?.s ? ` · most: ${MON[+top.m.slice(5) - 1]} ${money(top.s)}` : ''; })()}.` : 'No spending in these months.'}</p></section>
+  </div>`;
+  document.querySelectorAll('.d-periods .chip').forEach(c => c.onclick = () => { S.dashPeriod = c.dataset.p; render(); });
+  document.querySelectorAll('.b-item').forEach(r => r.onclick = () => listFor({ ...g, name: r.dataset.n }, p, ms));
+  document.querySelectorAll('.b-part').forEach(r => r.onclick = () => openGroup(JSON.parse(r.dataset.g)));
+  if ($('#bAll')) $('#bAll').onclick = () => listFor(g, p, ms);
+  if ($('#bMix')) $('#bMix').onclick = openMixedList;
 }
 
 /* ================= Reports ================= */
