@@ -796,7 +796,7 @@ function monthStatement(m) {
   const nav = `<div class="m-nav"><button type="button" class="m-step" id="mPrev" aria-label="Previous month" ${m <= ms[ms.length - 1] ? 'disabled' : ''}>‹</button>
     <select id="mPick" aria-label="Month">${ms.map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${MON[+x.slice(5) - 1]} ${x.slice(0, 4)}${x === cur ? ' (now)' : ''}</option>`).join('')}</select>
     <button type="button" class="m-step" id="mNext" aria-label="Next month" ${m >= cur ? 'disabled' : ''}>›</button></div>`;
-  return `${nav}${tiles}${noBase}<div class="mgrid">${went}<div class="m-side">${plan}${side}${bills}</div></div>`;
+  return `${nav}${tiles}${noBase}<div class="mgrid">${went}<div class="m-side">${plan}${m === cur ? savingsCard() : ''}${side}${bills}</div></div>`;
 }
 function wireMonth() {
   const step = n => { S.dashMonth = addMonths(selMonth(), n); render(); };
@@ -806,6 +806,40 @@ function wireMonth() {
   document.querySelectorAll('.m-area').forEach(d => d.ontoggle = () => { S.openAreas = S.openAreas || {}; S.openAreas[selMonth() + d.dataset.a] = d.open; });
   document.querySelectorAll('.m-en').forEach(r => r.onclick = () => editTx(r.dataset.id));
   if ($('#mAddIncome')) $('#mAddIncome').onclick = () => { S.addKind = 'received'; go('add'); };
+}
+
+/* your savings right now: cash + gold (Dashboard: Month for the current month, and the longer periods) */
+function savingsCard() {
+  const sv = savingsStatus(), G = sv.gold, price = +S.settings.gold_price || 0;
+  const worth = price * G.grams, gain = worth - G.cost;
+  return `<section class="card d-wide" id="dSavings"><div class="d-head"><h3>Your savings now</h3><span class="mut">${money(sv.total)} at what you paid</span></div>
+    <div class="d-hold">
+      <div class="d-tile"><span class="mut">Cash</span><b>${money(sv.cash)}</b><small class="mut">saved, after what you took out</small></div>
+      <div class="d-tile gold"><span class="mut">Gold</span><b>${fmtG(G.grams)}</b><small class="mut">you paid ${money(G.cost)}</small></div>
+    </div>
+    ${G.buys.length ? `<div class="d-gold">
+      <p>Average <b>${money(G.perGram)}</b> per gram${G.fees ? `, plus <b>${money(G.fees)}</b> in collection fees` : ''}.</p>
+      <p class="mut">${Object.entries(G.where).filter(([, g]) => Math.abs(g) > 0.00005).map(([w, g]) => `${esc(w)} ${fmtG(g)}`).join(' · ')}</p>
+      <div class="d-price"><label for="goldPrice">Today's price per gram</label>
+        <div class="row"><span class="d-cur">৳</span><input id="goldPrice" inputmode="decimal" placeholder="e.g. 21000" value="${price || ''}"><button class="sm" id="goldSave">Update</button></div>
+        ${price ? `<p>Worth about <b>${money(worth)}</b> today · <b class="${gain < 0 ? 'neg' : 'pos'}">${gain < 0 ? 'loss' : 'gain'} ${money(Math.abs(gain))}</b></p>` : '<p class="mut">Enter today\'s price to see what your gold is worth.</p>'}</div>
+      <details class="d-buys"><summary>${G.buys.length} gold ${G.buys.length === 1 ? 'buy' : 'buys'}</summary>
+        <table class="tbl d-tbl"><tr><th>Date</th><th>Grams</th><th>Paid</th><th>Per gram</th></tr>
+        ${G.buys.map(t => `<tr data-id="${t.id}"><td>${fmtDate(t.tx_date)}</td><td>${+t.grams ? fmtG(+t.grams) : '<span class="neg">add</span>'}</td><td>${money(t.amount)}${+t.fee ? `<br><small class="mut">fee ${money(t.fee)}</small>` : ''}</td><td>${+t.grams ? money((t.amount - (+t.fee || 0)) / t.grams) : '—'}</td></tr>`).join('')}</table>
+        <small class="mut">Tap a row to edit it.</small></details>
+      ${G.noGrams ? `<p class="neg d-hint">${G.noGrams} gold ${G.noGrams === 1 ? 'buy has' : 'buys have'} no grams yet. Open it and add the grams.</p>` : ''}
+    </div>` : ''}
+    <p class="mut d-hint">Spent from savings? Use Add → Spent → Paid from Savings. To put money in or only take it out, use Add → Saved.</p></section>`;
+}
+function wireSavings() {
+  document.querySelectorAll('.d-tbl tr[data-id]').forEach(r => r.onclick = () => editTx(r.dataset.id));
+  if ($('#goldSave')) $('#goldSave').onclick = async () => {
+    const v = parseFloat(String($('#goldPrice').value).replace(/[,৳\s]/g, ''));
+    if (!(v > 0)) { toast('Enter the price for 1 gram'); return $('#goldPrice').focus(); }
+    S.settings.gold_price = v; saveCache(); render();
+    const { error } = await sb.from('app_settings').upsert({ key: 'gold_price', value: v });
+    toast(error ? (isNetErr(error) ? 'Saved on this device. It will sync when you are online.' : error.message) : 'Gold price updated');
+  };
 }
 
 /* month by month (or year by year), like the sheet's Yearly Dashboard */
@@ -849,7 +883,7 @@ function viewDash() {
     if (S.sheetIds === undefined) loadSheetIds();
     const m = selMonth();
     $('#main').innerHTML = `<header class="home-head"><h2>Dashboard</h2><span class="mut">${monthLabel(m)}</span></header>${chips}${monthStatement(m)}`;
-    wirePeriods(); wireMonth(); return;
+    wirePeriods(); wireMonth(); wireSavings(); return;
   }
   const d = dashData(p);
   const years = [...new Set(months().filter(m => m <= cur).map(m => m.slice(0, 4)))].sort();
@@ -918,45 +952,16 @@ function viewDash() {
     <div class="row"><b class="grow">${money(buf.saved)} saved</b><small class="mut">goal ${money(buf.target)}</small></div>
     <div class="track"><i style="width:${Math.min(100, buf.target ? buf.saved / buf.target * 100 : 0)}%;background:${buf.saved >= buf.target ? '#16a34a' : '#2563eb'}"></i></div>
     <small class="mut">${buf.saved >= buf.target ? 'Buffer complete. Extra savings can go to investment.' : `${money(buf.target - buf.saved)} to go.`} Investments recorded: ${money(buf.invested)}</small></section>`;
-  // your savings right now: cash + gold
-  const sv = savingsStatus(), G = sv.gold, price = +S.settings.gold_price || 0;
-  const worth = price * G.grams, gain = worth - G.cost;
-  const savings = `<section class="card d-wide" id="dSavings"><div class="d-head"><h3>Your savings now</h3><span class="mut">${money(sv.total)} at what you paid</span></div>
-    <div class="d-hold">
-      <div class="d-tile"><span class="mut">Cash</span><b>${money(sv.cash)}</b><small class="mut">saved, after what you took out</small></div>
-      <div class="d-tile gold"><span class="mut">Gold</span><b>${fmtG(G.grams)}</b><small class="mut">you paid ${money(G.cost)}</small></div>
-    </div>
-    ${G.buys.length ? `<div class="d-gold">
-      <p>Average <b>${money(G.perGram)}</b> per gram${G.fees ? `, plus <b>${money(G.fees)}</b> in collection fees` : ''}.</p>
-      <p class="mut">${Object.entries(G.where).filter(([, g]) => Math.abs(g) > 0.00005).map(([w, g]) => `${esc(w)} ${fmtG(g)}`).join(' · ')}</p>
-      <div class="d-price"><label for="goldPrice">Today's price per gram</label>
-        <div class="row"><span class="d-cur">৳</span><input id="goldPrice" inputmode="decimal" placeholder="e.g. 21000" value="${price || ''}"><button class="sm" id="goldSave">Update</button></div>
-        ${price ? `<p>Worth about <b>${money(worth)}</b> today · <b class="${gain < 0 ? 'neg' : 'pos'}">${gain < 0 ? 'loss' : 'gain'} ${money(Math.abs(gain))}</b></p>` : '<p class="mut">Enter today\'s price to see what your gold is worth.</p>'}</div>
-      <details class="d-buys"><summary>${G.buys.length} gold ${G.buys.length === 1 ? 'buy' : 'buys'}</summary>
-        <table class="tbl d-tbl"><tr><th>Date</th><th>Grams</th><th>Paid</th><th>Per gram</th></tr>
-        ${G.buys.map(t => `<tr data-id="${t.id}"><td>${fmtDate(t.tx_date)}</td><td>${+t.grams ? fmtG(+t.grams) : '<span class="neg">add</span>'}</td><td>${money(t.amount)}${+t.fee ? `<br><small class="mut">fee ${money(t.fee)}</small>` : ''}</td><td>${+t.grams ? money((t.amount - (+t.fee || 0)) / t.grams) : '—'}</td></tr>`).join('')}</table>
-        <small class="mut">Tap a row to edit it.</small></details>
-      ${G.noGrams ? `<p class="neg d-hint">${G.noGrams} gold ${G.noGrams === 1 ? 'buy has' : 'buys have'} no grams yet. Open it and add the grams.</p>` : ''}
-    </div>` : ''}
-    <p class="mut d-hint">Spent from savings? Use Add → Spent → Paid from Savings. To put money in or only take it out, use Add → Saved.</p></section>`;
   $('#main').innerHTML = `<header class="home-head"><h2>Dashboard</h2><span class="mut">${range}</span></header>
   ${chips}
   ${dashAlert(p, d)}
-  <div class="dgrid">${d.ms.length ? periodTable(p, d.ms) : ''}${plan}${compare}${whoFor}${went}${stop}${wants}${savings}${bills}${buffer}</div>`;
-  wirePeriods(); wireTable();
+  <div class="dgrid">${d.ms.length ? periodTable(p, d.ms) : ''}${plan}${compare}${whoFor}${went}${stop}${wants}${savingsCard()}${bills}${buffer}</div>`;
+  wirePeriods(); wireTable(); wireSavings();
   if ($('#yPrev')) $('#yPrev').onclick = () => { S.dashYear = String(+selYear() - 1); render(); };
   if ($('#yNext')) $('#yNext').onclick = () => { S.dashYear = String(+selYear() + 1); render(); };
   document.querySelectorAll('.d-bar[data-q]').forEach(r => r.onclick = () => listFor({ name: r.dataset.q }, p, d.ms));
   document.querySelectorAll('#main [data-g]').forEach(r => r.onclick = () => openGroup(JSON.parse(r.dataset.g)));
   if ($('#dMix')) $('#dMix').onclick = openMixedList;
-  document.querySelectorAll('.d-tbl tr[data-id]').forEach(r => r.onclick = () => editTx(r.dataset.id));
-  if ($('#goldSave')) $('#goldSave').onclick = async () => {
-    const v = parseFloat(String($('#goldPrice').value).replace(/[,৳\s]/g, ''));
-    if (!(v > 0)) { toast('Enter the price for 1 gram'); return $('#goldPrice').focus(); }
-    S.settings.gold_price = v; saveCache(); render();
-    const { error } = await sb.from('app_settings').upsert({ key: 'gold_price', value: v });
-    toast(error ? (isNetErr(error) ? 'Saved on this device. It will sync when you are online.' : error.message) : 'Gold price updated');
-  };
   if ($('#dAddIncome')) $('#dAddIncome').onclick = () => { S.addKind = 'received'; go('add'); };
 }
 
