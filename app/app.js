@@ -27,6 +27,11 @@ const COMMON = ['Expense', 'Business income', 'Income', 'Savings/investment', 'O
 /* ================= budget engine ================= */
 const txMonth = t => ym(t.month || t.month_override || t.tx_date);
 const fundsMonth = t => t.budget_month ? ym(t.budget_month) : addMonths(txMonth(t), 1);
+/* spending paid out of savings is one entry: it is the expense, and it also lowers cash savings */
+const fromSavings = t => t.tx_type === 'Expense' && t.paid_from === 'Savings';
+const takesFromSavings = t => t.tx_type === 'Savings withdrawal' || fromSavings(t);
+/* a loan bill can be recorded as "I repaid someone", or as an Expense in the loans area to the same person */
+const isLoanPaid = (t, b) => b.match_type === 'I repaid someone' && !!b.match_person && t.tx_type === 'Expense' && t.area === 'Loans & repayments';
 function budget(m) {
   const base = S.txs.filter(t => isEarned(t.tx_type) && fundsMonth(t) === m).reduce((a, t) => a + +t.amount, 0);
   const rows = S.txs.filter(t => txMonth(t) === m);
@@ -34,24 +39,28 @@ function budget(m) {
   for (const t of S.targets) actual[t.category] = 0;
   for (const t of rows) {
     if (signOf(t.tx_type) < 0 && t.budget && t.budget in actual) actual[t.budget] += +t.amount;
-    if (t.tx_type === 'Savings withdrawal') actual.Saving = (actual.Saving || 0) - +t.amount;
+    if (takesFromSavings(t)) actual.Saving = (actual.Saving || 0) - +t.amount;
   }
   const cats = S.targets.map(t => {
     const goal = base * t.pct / 100, act = actual[t.category] || 0;
     return { cat: t.category, pct: +t.pct, goal, act, left: goal - act, ratio: goal > 0 ? act / goal : (act > 0 ? 9 : 0), save: SAVE.includes(t.category) };
   });
   const bills = S.bills.filter(b => b.active).map(b => {
-    const paid = rows.filter(t => t.tx_type === b.match_type && (!b.match_expense || t.expense_name === b.match_expense) && (!b.match_person || (t.person || '').toLowerCase() === b.match_person.toLowerCase())).reduce((a, t) => a + +t.amount, 0);
+    const paid = rows.filter(t => (t.tx_type === b.match_type || isLoanPaid(t, b)) && (!b.match_expense || t.expense_name === b.match_expense) && (!b.match_person || (t.person || '').toLowerCase() === b.match_person.toLowerCase())).reduce((a, t) => a + +t.amount, 0);
     return { ...b, paid, due: Math.max(0, +b.expected - paid), status: paid >= +b.expected * 0.95 ? 'paid' : paid > 0 ? 'part' : 'due' };
   });
   const unpaid = bills.reduce((a, b) => a + b.due, 0);
   const spent = cats.filter(c => !c.save).reduce((a, c) => a + c.act, 0);
-  const saveLeft = cats.filter(c => c.save).reduce((a, c) => a + Math.max(0, c.left), 0);
-  const safe = base - spent - unpaid - saveLeft;
+  // money left this month: income + money taken from savings + other money in − everything that went out
+  const left = rows.reduce((a, t) => { const s = signOf(t.tx_type); return a + (isEarned(t.tx_type) || fromSavings(t) ? 0 : s * +t.amount); }, base);
+  // saving goals not reached yet, by what was put in (taking money out later does not raise the goal again)
+  const putIn = cat => rows.filter(t => t.tx_type === 'Savings/investment' && t.budget === cat).reduce((a, t) => a + +t.amount, 0);
+  const saveLeft = cats.filter(c => c.save).reduce((a, c) => a + Math.max(0, c.goal - putIn(c.cat)), 0);
+  const safe = left - unpaid - saveLeft;
   const wants = cats.find(c => c.cat === 'Wants');
   const cur = ym(today());
   const daysLeft = m === cur ? daysInMonth(m) - +today().slice(8) + 1 : m > cur ? daysInMonth(m) : 0;
-  return { m, base, cats, bills, unpaid, spent, safe, wants, daysLeft, rows };
+  return { m, base, cats, bills, unpaid, spent, left, safe, wants, daysLeft, rows };
 }
 /* savings: cash balance + gold holdings (grams, what you paid, where it is) */
 const SAVE_TYPES = ['Savings/investment', 'Savings withdrawal', 'Savings correction'];
@@ -60,6 +69,7 @@ function savingsStatus() {
   let cash = 0;
   const gold = { bought: 0, out: 0, paid: 0, fees: 0, buys: [], where: {}, noGrams: 0 };
   for (const t of S.txs) {
+    if (fromSavings(t)) { cash -= +t.amount; continue; }
     if (!SAVE_TYPES.includes(t.tx_type)) continue;
     const put = t.tx_type === 'Savings/investment', a = +t.amount;
     if (t.expense_name !== 'Gold') { cash += put ? a : -a; continue; }
@@ -78,7 +88,7 @@ const fmtG = g => (Math.round(g * 10000) / 10000).toLocaleString('en-IN', { mini
 function bufferStatus() {
   const months = +(S.settings.buffer_months ?? 3);
   const target = months * S.bills.filter(b => b.active).reduce((a, b) => a + +b.expected, 0);
-  const saved = S.txs.reduce((a, t) => a + (t.tx_type === 'Savings/investment' && t.budget === 'Saving' ? +t.amount : t.tx_type === 'Savings withdrawal' || t.tx_type === 'Savings correction' ? -t.amount : 0), 0);
+  const saved = S.txs.reduce((a, t) => a + (t.tx_type === 'Savings/investment' && t.budget === 'Saving' ? +t.amount : takesFromSavings(t) || t.tx_type === 'Savings correction' ? -t.amount : 0), 0);
   const invested = S.txs.reduce((a, t) => a + (t.tx_type === 'Savings/investment' && t.budget === 'Investment' ? +t.amount : 0), 0);
   return { months, target, saved, invested };
 }
@@ -324,6 +334,13 @@ function ask(html, buttons, needText) {
 }
 
 /* ================= transaction form ================= */
+/* expenses only: was it paid from this month's money or out of savings? */
+function fromHtml(t) {
+  const sav = t.paid_from === 'Savings';
+  return `<div id="f_fromWrap" class="from ${t.tx_type === 'Expense' ? '' : 'hidden'}"><span class="from-l" id="f_fromL">Paid from</span>
+    <div class="dir" role="group" aria-labelledby="f_fromL">${[['', 'This month'], ['Savings', 'Savings']].map(([v, l]) => `<button type="button" data-from="${v}" class="${(v === 'Savings') === sav ? 'on' : ''}" aria-pressed="${(v === 'Savings') === sav}">${l}</button>`).join('')}</div>
+    <input type="hidden" id="f_from" value="${sav ? 'Savings' : ''}"><p class="from-n mut" id="f_fromNote" aria-live="polite"></p></div>`;
+}
 function formHtml(t, quick) {
   t = t || { tx_type: 'Expense', tx_date: today(), amount: '', budget: 'Wants', area: 'Personal', expense_name: '', description: '', person: '', month_override: null, budget_month: null };
   const types = S.types.filter(x => x.active || x.name === t.tx_type).map(x => x.name);
@@ -334,7 +351,7 @@ function formHtml(t, quick) {
   <input id="f_amount" class="amount" inputmode="decimal" placeholder="0" value="${esc(t.amount)}">`}
   <label>Type</label>
   <div class="seg" id="f_types">${types.filter(n => COMMON.includes(n)).map(n => `<button type="button" data-v="${esc(n)}" class="${n === t.tx_type ? 'on' : ''}">${esc(n)}</button>`).join('')}
-    <select id="f_more" style="width:auto;min-height:38px;padding:6px 10px;font-size:13px" class="${COMMON.includes(t.tx_type) ? '' : 'on'}">${optionsHtml(types.filter(n => !COMMON.includes(n)), COMMON.includes(t.tx_type) ? '' : t.tx_type, 'More types…')}</select></div>
+    <select id="f_more" style="width:auto;min-height:38px;padding:6px 10px;font-size:13px" class="${COMMON.includes(t.tx_type) ? '' : 'on'}">${optionsHtml(types.filter(n => !COMMON.includes(n)), COMMON.includes(t.tx_type) ? '' : t.tx_type, 'More types…')}</select></div>${quick ? '' : fromHtml(t)}
   <div class="grid2">
     <div><label>Date</label><input id="f_date" type="date" value="${esc(t.tx_date)}"></div>
     <div><label>Person</label><select id="f_person">${optionsHtml(active('person').map(o => o.name), t.person, '—')}</select></div>
@@ -356,7 +373,7 @@ function formHtml(t, quick) {
   <details ${mo ? 'open' : ''}><summary class="mut" style="margin-top:10px;cursor:pointer">More options</summary>
   <label>Month override (only for old records)</label><input id="f_mo" type="month" value="${mo}"></details>`;
 }
-function wireForm(root) {
+function wireForm(root, orig) {
   let type = $('#f_types button.on', root)?.dataset.v || $('#f_more', root).value || 'Expense';
   let fundsTouched = false;
   $('#f_funds', root).oninput = () => { fundsTouched = true; };
@@ -367,7 +384,7 @@ function wireForm(root) {
   function pick(v, b) {
     root.querySelectorAll('#f_types button').forEach(x => x.classList.remove('on'));
     if (b) { b.classList.add('on'); more.value = ''; more.classList.remove('on'); } else more.classList.add('on');
-    type = v;
+    type = v; syncFrom();
     $('#f_fundsWrap', root).classList.toggle('hidden', !isEarned(type));
     if (type !== 'Expense') {
       const setv = (id, v) => { const el = $(id, root); if ([...el.options].some(o => o.value === v)) el.value = v; };
@@ -376,6 +393,20 @@ function wireForm(root) {
       else { setv('#f_budget', 'Not applicable'); setv('#f_area', 'Not applicable'); }
     }
   }
+  const fromBox = $('#f_fromWrap', root), fromEl = $('#f_from', root);
+  const paidFrom = () => type === 'Expense' && fromEl?.value === 'Savings' ? 'Savings' : null;
+  function syncFrom() {
+    if (!fromBox) return;
+    fromBox.classList.toggle('hidden', type !== 'Expense');
+    fromBox.querySelectorAll('[data-from]').forEach(b => { const on = b.dataset.from === fromEl.value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    const cash = savingsStatus().cash + (orig && fromSavings(orig) ? +orig.amount : 0), after = cash - (parseFloat(String($('#f_amount', root).value).replace(/[,৳\s]/g, '')) || 0);
+    $('#f_fromNote', root).innerHTML = !paidFrom() ? '' : after < 0 ? `<b class="neg">That is ${money(-after)} more than your cash savings (${money(cash)})</b>` : `Cash savings after this: <b>${money(after)}</b>`;
+  }
+  if (fromBox) {
+    fromBox.querySelectorAll('[data-from]').forEach(b => b.onclick = () => { fromEl.value = b.dataset.from; syncFrom(); fromEl.dispatchEvent(new Event('change', { bubbles: true })); });
+    $('#f_amount', root).addEventListener('input', syncFrom); syncFrom();
+  }
+  root.paidFrom = paidFrom;
   root.syncGold = () => $('#f_goldWrap', root).classList.toggle('hidden', $('#f_exp', root).value !== 'Gold');
   root.getType = () => type;
   root.setType = v => { const b = [...root.querySelectorAll('#f_types button')].find(x => x.dataset.v === v); if (!b) more.value = v; pick(v, b || null); };
@@ -397,7 +428,7 @@ function wireForm(root) {
     const grams = isGold ? num('#f_grams') : NaN, fee = isGold ? num('#f_fee') : NaN;
     if (isGold && !(grams > 0)) { toast('Enter how many grams of gold'); $('#f_grams', root).focus(); return null; }
     if (isGold && fee >= amount) { toast('The fee must be less than the amount'); return null; }
-    return { grams: isGold ? grams : null, fee: isGold && fee > 0 ? fee : null, kept_at: isGold ? $('#f_kept', root).value : null, amount, tx_type: type, tx_date: date, person: v('#f_person'), expense_name: v('#f_exp'), budget: v('#f_budget'), area: v('#f_area'), description: v('#f_desc'),
+    return { grams: isGold ? grams : null, fee: isGold && fee > 0 ? fee : null, kept_at: isGold ? $('#f_kept', root).value : null, paid_from: paidFrom(), amount, tx_type: type, tx_date: date, person: v('#f_person'), expense_name: v('#f_exp'), budget: v('#f_budget'), area: v('#f_area'), description: v('#f_desc'),
       month_override: mo ? mo + '-01' : null, budget_month: isEarned(type) && fm ? fm + '-01' : null };
   };
 }
@@ -502,6 +533,7 @@ function viewAdd() {
     <label class="amt-in" for="f_amount"><span aria-hidden="true">৳</span><input id="f_amount" inputmode="decimal" placeholder="0" autocomplete="off" enterkeyhint="done" aria-label="Amount in taka" value="${esc(S.addAmount || '')}"></label>
     <p class="ask">${K.ask}</p>
     <div class="chips" id="chips">${picks.map((p, i) => `<button type="button" class="chip" data-i="${i}" aria-pressed="false">${esc(p.label)}</button>`).join('')}<button type="button" class="chip ghost" id="chipOther">Other…</button></div>
+    ${kind === 'spent' ? fromHtml(t0) : out ? '<p class="from-n mut">Already spent it? Use <button type="button" class="link" id="toSpent">Spent → Paid from Savings</button> instead. That is one entry, not two.</p>' : ''}
     <p class="sum" id="sum"></p>
     <details id="moreBox"><summary>More details</summary>${formHtml(t0, true)}</details>
     <button class="primary save" id="saveBtn">Save</button>
@@ -510,12 +542,13 @@ function viewAdd() {
   const root = $('#addCard'), get = wireForm(root), amt = $('#f_amount');
   if (kind !== 'spent') root.setType(K.def);
   if (out) { $('#f_budget', root).value = 'Not applicable'; }
-  root.querySelectorAll('.dir button').forEach(b => b.onclick = () => { S.saveDir = b.dataset.d; S.addAmount = amt.value; viewAdd(); });
+  if ($('#toSpent')) $('#toSpent').onclick = () => { S.addKind = 'spent'; S.addAmount = amt.value; viewAdd(); $('#addCard [data-from="Savings"]').click(); };
+  root.querySelectorAll('.dir button[data-d]').forEach(b => b.onclick = () => { S.saveDir = b.dataset.d; S.addAmount = amt.value; viewAdd(); });
   const sum = () => {
     const v = id => $(id, root).value, d = v('#f_date');
     const when = d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : d ? fmtDate(d) : 'No date';
     const ty = root.getType(), ba = [...new Set([v('#f_budget'), v('#f_area')])].filter(x => x && x !== 'Not applicable');
-    const parts = [v('#f_exp') || (kind === 'spent' ? 'Pick what it was for' : ty), ...ba, isEarned(ty) && v('#f_funds') ? `pays for ${monthLabel(v('#f_funds'))}` : '', when].filter(Boolean);
+    const parts = [v('#f_exp') || (kind === 'spent' ? 'Pick what it was for' : ty), ...ba, root.paidFrom() ? 'from savings' : '', isEarned(ty) && v('#f_funds') ? `pays for ${monthLabel(v('#f_funds'))}` : '', when].filter(Boolean);
     $('#sum').innerHTML = `${esc(parts.join('  ·  '))} <button type="button" class="link" id="sumEdit">Change</button>`;
     $('#sumEdit').onclick = () => { $('#moreBox').open = true; $('#moreBox').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   };
@@ -559,9 +592,9 @@ function viewMore() {
 }
 
 function txRow(t, withDate) {
-  const c = Number(t.cash_effect);
+  const c = fromSavings(t) ? -t.amount : Number(t.cash_effect);
   const funds = isEarned(t.tx_type) ? `pays for ${monthLabel(fundsMonth(t))}` : '';
-  const bits = [withDate ? dayLabel(t.tx_date) : '', t.tx_type !== 'Expense' ? t.tx_type : '', +t.grams ? fmtG(+t.grams) + (t.kept_at ? ' ' + t.kept_at.toLowerCase() : '') : '', t.budget && t.budget !== 'Not applicable' ? t.budget : '', funds, t.description].filter(Boolean);
+  const bits = [withDate ? dayLabel(t.tx_date) : '', t.tx_type !== 'Expense' ? t.tx_type : '', +t.grams ? fmtG(+t.grams) + (t.kept_at ? ' ' + t.kept_at.toLowerCase() : '') : '', t.budget && t.budget !== 'Not applicable' ? t.budget : '', fromSavings(t) ? 'from savings' : '', funds, t.description].filter(Boolean);
   return `<button type="button" class="tx" data-id="${t.id}"><span class="tx-main"><span class="t1">${esc(t.expense_name || t.tx_type)}${t.person ? ' · ' + esc(t.person) : ''}</span>
   <span class="t2">${esc(bits.join(' · '))}${t.pending ? ' <span class="tag part">Not uploaded yet</span>' : ''}</span></span>
   <span class="amt ${c < 0 ? 'neg' : c > 0 ? 'pos' : 'zero'}">${c === 0 ? money(t.amount) : (c < 0 ? '−' : '+') + money(Math.abs(c)).replace('−', '')}</span></button>`;
@@ -581,7 +614,7 @@ function editTx(id) {
   ${t.expense_name === MIXED && !t.pending ? `<button class="sm" id="splitBtn" style="margin-top:12px;width:100%">Break down into categories…</button>` : ''}
   <div class="row" style="margin-top:16px"><button class="danger" id="delBtn">Delete</button><span class="grow"></span><button id="cancelBtn">Cancel</button><button class="primary" id="updBtn">Save</button></div>
   ${t.review_note ? `<p class="mut" style="margin-top:12px;font-size:12px">Note: ${esc(t.review_note.slice(0, 300))}</p>` : ''}`);
-  const root = $('#sheetBody'); const get = wireForm(root);
+  const root = $('#sheetBody'); const get = wireForm(root, t);
   $('#cancelBtn').onclick = closeSheet;
   if ($('#splitBtn')) $('#splitBtn').onclick = () => openSplit(t);
   $('#updBtn').onclick = async () => {
@@ -706,12 +739,12 @@ function monthStatement(m) {
   const b = budget(m), cur = ym(today()), rows = S.txs.filter(t => txMonth(t) === m);
   const exp = rows.filter(t => t.tx_type === 'Expense').sort((a, c) => a.tx_date < c.tx_date ? -1 : a.tx_date > c.tx_date ? 1 : 0);
   const spent = sumAmt(exp), saves = rows.filter(t => t.tx_type === 'Savings/investment'), saved = sumAmt(saves);
-  const outs = rows.filter(t => t.tx_type === 'Savings withdrawal'), fromSav = sumAmt(outs), fixes = rows.filter(t => t.tx_type === 'Savings correction');
+  const outs = rows.filter(takesFromSavings), fromSav = sumAmt(outs), fixes = rows.filter(t => t.tx_type === 'Savings correction');
   const incomes = S.txs.filter(t => isEarned(t.tx_type) && fundsMonth(t) === m);
   const recvHere = rows.filter(t => isEarned(t.tx_type) && fundsMonth(t) !== m);
   const otherIn = rows.filter(t => signOf(t.tx_type) > 0 && !isEarned(t.tx_type) && t.tx_type !== 'Savings withdrawal');
   const otherOut = rows.filter(t => signOf(t.tx_type) < 0 && t.tx_type !== 'Expense' && t.tx_type !== 'Savings/investment');
-  const left = b.base + fromSav + sumAmt(otherIn) - spent - saved - sumAmt(otherOut);
+  const left = b.left;
   const recvDates = [...new Set(incomes.map(t => shortDay(t.tx_date)))];
   const tile = (label, val, sub, cls = '') => `<div class="m-tile ${cls}"><span>${label}</span><b>${val}</b><small>${sub}</small></div>`;
   const tiles = `<div class="m-tiles">
@@ -735,7 +768,7 @@ function monthStatement(m) {
   const ordered = Object.entries(groups).sort((a, c) => sumAmt(c[1]) - sumAmt(a[1]));
   const entry = t => `<button type="button" class="m-en" data-id="${t.id}"><span class="m-d">${shortDay(t.tx_date)}</span>
     <span class="m-w"><span>${esc(t.expense_name || 'Unspecified')}${t.description ? ` <span class="mut">· ${esc(t.description)}</span>` : ''}</span>
-    <small class="mut">${[t.budget, t.person].filter(x => x && x !== 'Not applicable').map(esc).join(' · ')}${appOnly(t) ? ' <span class="m-app">app only</span>' : ''}</small></span>
+    <small class="mut">${[t.budget, t.person, fromSavings(t) ? 'from savings' : ''].filter(x => x && x !== 'Not applicable').map(esc).join(' · ')}${appOnly(t) ? ' <span class="m-app">app only</span>' : ''}</small></span>
     <b>${money(t.amount)}</b></button>`;
   const went = `<section class="card m-went"><div class="d-head"><h3>Where it went</h3><span class="mut">${money(spent)} · tap to open</span></div>
     ${ordered.length ? ordered.map(([a, list], i) => { const tot = sumAmt(list), byB = {};
@@ -905,7 +938,7 @@ function viewDash() {
         <small class="mut">Tap a row to edit it.</small></details>
       ${G.noGrams ? `<p class="neg d-hint">${G.noGrams} gold ${G.noGrams === 1 ? 'buy has' : 'buys have'} no grams yet. Open it and add the grams.</p>` : ''}
     </div>` : ''}
-    <p class="mut d-hint">To record saving or taking money out, use Add → Saved.</p></section>`;
+    <p class="mut d-hint">Spent from savings? Use Add → Spent → Paid from Savings. To put money in or only take it out, use Add → Saved.</p></section>`;
   $('#main').innerHTML = `<header class="home-head"><h2>Dashboard</h2><span class="mut">${range}</span></header>
   ${chips}
   ${dashAlert(p, d)}
@@ -1156,7 +1189,7 @@ function optRow(o, kind) {
 /* ================= CSV export / import ================= */
 function csvCell(v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function exportCsv() {
-  const cols = ['tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month', 'budget_month', 'cash_effect', 'source', 'review_note'];
+  const cols = ['tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month', 'budget_month', 'paid_from', 'cash_effect', 'source', 'review_note'];
   const out = [cols.join(',')].concat(S.txs.map(t => cols.map(c => csvCell(t[c])).join(','))).join('\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], { type: 'text/csv' })); a.download = 'finance-export.csv'; a.click();
 }
@@ -1264,6 +1297,15 @@ function planSync(rows, recs) {
     if (!t) return true;
     used.add(t.id); dups.push({ r, t, choice: 'skip' }); return false;
   });
+  // money taken out in the sheet that the app already has as spending "paid from savings": adding it would lower savings twice
+  const usedOut = new Set();
+  fresh = fresh.filter(r => {
+    if (!sameText(r.tx_type, 'Savings withdrawal') || sameText(r.expense_name, 'Gold')) return true;
+    const day = S.txs.filter(t => fromSavings(t) && !usedOut.has(t.id) && t.tx_date === r.tx_date), one = day.find(t => sameAmt(t.amount, r.amount));
+    const hit = one ? [one] : sameAmt(day.reduce((a, t) => a + +t.amount, 0), r.amount) ? day : [];
+    if (!hit.length) return true;
+    hit.forEach(t => usedOut.add(t.id)); dups.push({ r, out: hit, choice: 'skip' }); return false;
+  });
   // removed from the sheet AND already gone from the app: just forget them quietly
   const silent = gone.filter(g => !g.tx);
   return { fresh: fresh.map(r => ({ r, choice: 'add' })), changed, dups, gone: gone.filter(g => g.tx).map(g => ({ g, choice: 'keep' })), silent, unknown: unknown.map(r => ({ r })) };
@@ -1295,8 +1337,8 @@ function showSyncPreview(P) {
     ${sec('Changed in the sheet', P.changed, P.changed.map((x, i) => `<div class="sy-row col"><div>App: ${txLine(x.g.tx)}</div><div>Sheet: ${rowLine(x.r)}</div>
       ${+x.g.tx?.grams ? `<small class="mut">Gold: the app keeps it as ${esc(x.g.tx.budget)} and keeps the grams.</small>` : ''}
       ${x.locked ? '<small class="mut">You broke this one down in the app, so the app version is kept.</small>' : pick('changed', i, x.choice, [['update', 'Use the sheet version'], ['keep', 'Keep the app version'], ['both', 'Different things — keep app one, add sheet one']])}</div>`).join(''))}
-    ${sec('Maybe already added in the app', P.dups, P.dups.map((x, i) => `<div class="sy-row col"><div>Sheet: ${rowLine(x.r)}</div><div>App: ${txLine(x.t)}</div>
-      ${pick('dups', i, x.choice, [['skip', 'Same thing — don\'t add again'], ['add', 'Different — add it too']])}</div>`).join(''), 'Same date, amount and type as an entry you typed in the app.')}
+    ${sec('Maybe already added in the app', P.dups, P.dups.map((x, i) => `<div class="sy-row col"><div>Sheet: ${rowLine(x.r)}</div>${x.out ? `<div>App: ${x.out.map(txLine).join('<br>')}</div><small class="mut">Already recorded as spending paid from savings.</small>` : `<div>App: ${txLine(x.t)}</div>`}
+      ${pick('dups', i, x.choice, [['skip', 'Same thing — don\'t add again'], ['add', 'Different — add it too']])}</div>`).join(''), 'Same date and amount as something you typed in the app.')}
     ${sec('No longer in the sheet', P.gone, P.gone.map((x, i) => `<div class="sy-row col"><div>${txLine(x.g.tx)}</div>
       ${pick('gone', i, x.choice, [['keep', 'Keep it in the app'], ['delete', 'Delete from the app']])}</div>`).join(''), 'These were imported before but are not in this file (deleted or edited in the sheet).')}
     ${sec('Unknown transaction type — not added', P.unknown, P.unknown.map(x => `<div class="sy-row"><span>${rowLine(x.r)} · type <b>${esc(x.r.tx_type)}</b></span></div>`).join(''), 'Add these types in Settings → Transaction types, then upload again.')}
@@ -1323,7 +1365,7 @@ async function applySync(P) {
   const addRow = r => add.push({ key: r.key, occ: r.occ, tx: { id: newId(), ...sheetTx(r) } });
   P.fresh.forEach(x => { if (x.choice === 'add') addRow(x.r); }); // unticked rows are left out and show again next time
   P.silent.forEach(g => forget.push({ key: g.key, occ: g.occ }));
-  P.dups.forEach(x => x.choice === 'add' ? addRow(x.r) : link.push({ key: x.r.key, occ: x.r.occ, tx_id: x.t.id }));
+  P.dups.forEach(x => x.choice === 'add' ? addRow(x.r) : link.push({ key: x.r.key, occ: x.r.occ, tx_id: x.t ? x.t.id : '' }));
   P.changed.forEach(x => {
     if (x.choice === 'both') { addRow(x.r); forget.push({ key: x.g.key, occ: x.g.occ }); }
     else if (x.choice === 'update' && !x.locked) { const t = sheetTx(x.r); if (+x.g.tx?.grams) t.budget = x.g.tx.budget; update.push({ tx_id: x.g.tx_id, tx: t, old_key: x.g.key, old_occ: x.g.occ, key: x.r.key, occ: x.r.occ }); }
@@ -1445,7 +1487,7 @@ const setQueue = q => { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); upda
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
 function asView(r) {
   const y = typeOf(r.tx_type) || {};
-  return { ...r, month: ym(r.month_override || r.tx_date) + '-01', cash_effect: +r.amount * (y.cash_sign || 0), treatment: y.treatment, earned_income: !!y.earned_income, created_at: r.created_at || new Date().toISOString(), pending: true };
+  return { ...r, month: ym(r.month_override || r.tx_date) + '-01', cash_effect: fromSavings(r) ? 0 : +r.amount * (y.cash_sign || 0), treatment: y.treatment, earned_income: !!y.earned_income, created_at: r.created_at || new Date().toISOString(), pending: true };
 }
 function mergePending() {
   const have = new Set(S.txs.map(t => t.id));
@@ -1490,7 +1532,7 @@ function updateOfflineBar() {
 }
 
 /* ================= C: monthly backup ================= */
-const TX_COLS = ['id', 'tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month_override', 'source', 'review_note', 'created_at', 'budget_month', 'grams', 'fee', 'kept_at'];
+const TX_COLS = ['id', 'tx_date', 'amount', 'tx_type', 'budget', 'area', 'expense_name', 'description', 'person', 'month_override', 'source', 'review_note', 'created_at', 'budget_month', 'grams', 'fee', 'kept_at', 'paid_from'];
 const lastBackup = () => { const a = S.settings.last_backup, b = localStorage.getItem('pf_last_backup'); return [a, b].filter(Boolean).sort().pop() || null; };
 const daysSince = iso => iso ? Math.floor((Date.now() - new Date(iso)) / 864e5) : Infinity;
 function backupDue() { return daysSince(lastBackup()) >= 30 && daysSince(localStorage.getItem('pf_backup_snooze')) >= 3 && S.txs.length > 0; }

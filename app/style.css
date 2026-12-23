@@ -424,3 +424,12 @@ button.d-bar:hover .d-n{text-decoration:underline;text-underline-offset:3px}
   .m-tab tfoot tr{border-top:2px solid var(--ink);border-bottom:0}
   .m-tab tfoot th,.m-tab tfoot td{border:0}
 }
+
+/* ===== Paid from: this month / savings ===== */
+.from{margin-top:16px}
+.from-l{display:block;font-size:14px;font-weight:600;color:var(--ink);margin:0 0 8px}
+.from .dir{margin:0;max-width:none}
+.from .dir button{min-height:44px}
+.from-n{font-size:13px;margin:8px 0 0}
+.from-n .link{font-size:13px;min-height:28px;padding:0}
+#sheetBody .from .dir{max-width:360px}
