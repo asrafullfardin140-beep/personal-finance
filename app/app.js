@@ -1218,7 +1218,7 @@ function billRow(b) {
 }
 function optRow(o, kind) {
   const defs = kind === 'expense' ? `<select class="dB" title="Default budget">${optionsHtml(active('budget').map(x => x.name), o.default_budget, 'budget?')}</select><select class="dA" title="Default area">${optionsHtml(active('area').map(x => x.name), o.default_area, 'area?')}</select>` : '';
-  return `<div class="opt ${o.active ? '' : 'off'}" data-id="${o.id}"><span class="nm">${esc(o.name)}</span>${defs}<button class="sm ren">Rename</button><button class="sm danger del">${o.active ? 'Remove' : 'Restore'}</button></div>`;
+  return `<div class="opt ${defs ? 'opt-d ' : ''}${o.active ? '' : 'off'}" data-id="${o.id}"><span class="nm">${esc(o.name)}</span>${defs}<button class="sm ren">Rename</button><button class="sm danger del">${o.active ? 'Remove' : 'Restore'}</button></div>`;
 }
 
 /* ================= CSV export / import ================= */
