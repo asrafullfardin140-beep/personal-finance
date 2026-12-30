@@ -433,8 +433,38 @@ function wireForm(root, orig) {
   };
 }
 
+/* money out of savings that is marked like spending (a spending budget, a category, or who it was for) was
+   probably spent. As a withdrawal it would never show in "spent", so ask, and save it as one expense paid from savings */
+const looksSpent = r => r.tx_type === 'Savings withdrawal' && r.expense_name !== 'Gold' &&
+  (SPEND.includes(r.budget) || (r.expense_name && r.expense_name !== 'Cash') || (r.area && !['Saving', 'Not applicable'].includes(r.area)));
+function askSpent(row) {
+  const name = row.expense_name === 'Cash' ? '' : row.expense_name || '', bud = SPEND.includes(row.budget) ? row.budget : '', area = row.area && !['Saving', 'Not applicable'].includes(row.area) ? row.area : '';
+  const names = active('expense').map(o => o.name).filter(n => n !== 'Gold' || n === name);
+  const areas = active('area').map(o => o.name).filter(n => !['Saving', 'Not applicable'].includes(n));
+  return new Promise(resolve => {
+    $('#sheet').dataset.modal = '1';
+    openSheet(`<h3>Did you spend this ${money(row.amount)}?</h3>
+      <p>You marked it <b>${esc([name, bud, area].filter(Boolean).join(' · '))}</b>. If it is spent, it is saved as one expense paid from savings, so it shows in your spending. Your savings go down by the same amount either way.</p>
+      <label for="sp_exp">What was it for?</label><select id="sp_exp">${optionsHtml(names, name, 'Choose…')}</select>
+      <div class="grid2"><div><label for="sp_budget">Budget category</label><select id="sp_budget">${optionsHtml(SPEND, bud, 'Choose…')}</select></div>
+      <div><label for="sp_area">Area</label><select id="sp_area">${optionsHtml(areas, area, 'Choose…')}</select></div></div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end"><button id="spNo">Not spent yet</button><button class="primary" id="spYes">Yes, I spent it</button></div>`);
+    const v = id => $(id).value, end = r => { delete $('#sheet').dataset.modal; closeSheet(); resolve(r); };
+    // a category fills in only what you did not choose yourself
+    const fill = () => { const o = list('expense').find(x => x.name === v('#sp_exp')); if (!o) return; if (!bud && SPEND.includes(o.default_budget)) $('#sp_budget').value = o.default_budget; if (!area && areas.includes(o.default_area)) $('#sp_area').value = o.default_area; };
+    $('#sp_exp').onchange = fill; fill();
+    $('#spNo').onclick = () => end({ ...row, expense_name: 'Cash', budget: 'Not applicable', area: 'Saving', paid_from: null });
+    $('#spYes').onclick = () => {
+      const miss = [['#sp_exp', 'Choose what it was for'], ['#sp_budget', 'Choose Needs, Wants or Sadakah'], ['#sp_area', 'Choose who it was for']].find(([id]) => !v(id));
+      if (miss) { $(miss[0]).focus(); toast(miss[1]); return; }
+      end({ ...row, tx_type: 'Expense', paid_from: 'Savings', expense_name: v('#sp_exp'), budget: v('#sp_budget'), area: v('#sp_area') });
+    };
+  });
+}
+
 /* spending brakes: "why?" + soft over-limit warning. returns final row or null */
 async function brakes(row, oldRow) {
+  if (looksSpent(row)) row = await askSpent(row);
   if (row.tx_type !== 'Expense') return row;
   const rule = S.settings.why_rule;
   if (!oldRow && rule && rule.enabled !== false && row.budget === rule.budget && row.area === rule.area) {
